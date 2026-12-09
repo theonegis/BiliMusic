@@ -82,6 +82,63 @@ pub(crate) enum Theme {
     Dark,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeAccent {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    #[default]
+    Cyan,
+    Blue,
+    Purple,
+    Violet,
+    Black,
+}
+
+impl ThemeAccent {
+    pub const ALL: [Self; 9] = [
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Cyan,
+        Self::Blue,
+        Self::Purple,
+        Self::Violet,
+        Self::Black,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Red => "暖红",
+            Self::Orange => "橙",
+            Self::Yellow => "黄",
+            Self::Green => "绿",
+            Self::Cyan => "极光青",
+            Self::Blue => "蓝",
+            Self::Purple => "紫",
+            Self::Violet => "堇紫",
+            Self::Black => "墨",
+        }
+    }
+
+    pub fn rgb(self) -> u32 {
+        match self {
+            Self::Red => 0xdf5d68,
+            Self::Orange => 0xeb8c43,
+            Self::Yellow => 0xd9a91c,
+            Self::Green => 0x49a86e,
+            Self::Cyan => 0x087977,
+            Self::Blue => 0x4e86d8,
+            Self::Purple => 0x706bdd,
+            Self::Violet => 0x9a67cd,
+            Self::Black => 0x22232c,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(crate) enum Request {
@@ -183,6 +240,9 @@ pub(crate) enum Request {
     },
     SetTheme {
         theme: Theme,
+    },
+    SetThemeAccent {
+        accent: ThemeAccent,
     },
     CreatePlaylist {
         name: String,

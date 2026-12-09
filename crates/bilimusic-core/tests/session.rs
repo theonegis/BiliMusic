@@ -16,6 +16,36 @@ fn track(cid: i64) -> Value {
 }
 
 #[test]
+fn theme_accent_defaults_for_old_libraries_and_persists_independently() {
+    let dir = tempdir().unwrap();
+    let engine = Engine::open(dir.path()).unwrap();
+    call(&engine, json!({"op":"set_theme","theme":"dark"}));
+    drop(engine);
+    let db = rusqlite::Connection::open(dir.path().join("library.sqlite3")).unwrap();
+    db.execute(
+        "UPDATE library_state SET content=json_remove(content, '$.theme_accent')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    let engine = Engine::open(dir.path()).unwrap();
+    let legacy = call(&engine, json!({"op":"snapshot"}));
+    assert_eq!(legacy["theme"], "dark");
+    assert_eq!(legacy["theme_accent"], "cyan");
+    let chosen = call(&engine, json!({"op":"set_theme_accent","accent":"violet"}));
+    assert_eq!(chosen["theme"], "dark");
+    assert_eq!(chosen["theme_accent"], "violet");
+    call(&engine, json!({"op":"set_theme","theme":"light"}));
+    drop(engine);
+
+    let engine = Engine::open(dir.path()).unwrap();
+    let restored = call(&engine, json!({"op":"snapshot"}));
+    assert_eq!(restored["theme"], "light");
+    assert_eq!(restored["theme_accent"], "violet");
+}
+
+#[test]
 fn account_queue_updates_resume_and_append_atomically() {
     let dir = tempdir().unwrap();
     let engine = Engine::open(dir.path()).unwrap();

@@ -58,6 +58,7 @@ class MusicSnapshot {
       position = json['position_ms'] as int? ?? 0,
       mode = json['mode'] as String? ?? 'order',
       theme = json['theme'] as String? ?? 'system',
+      themeAccent = json['theme_accent'] as String? ?? 'cyan',
       history = records(json['history'], Track.fromJson),
       playlists = records(json['playlists'], Playlist.new);
 
@@ -66,6 +67,7 @@ class MusicSnapshot {
   final int position;
   final String mode;
   final String theme;
+  final String themeAccent;
   final List<Track> history;
   final List<Playlist> playlists;
 

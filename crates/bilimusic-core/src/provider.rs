@@ -391,7 +391,7 @@ fn remote_track(data: &Value, item: &RemoteItem) -> Result<Track, CoreError> {
     let detail = video_detail(data, &item.bvid, item.page)?;
     let tracks = detail["tracks"]
         .as_array()
-        .ok_or(CoreError::Source("来源缺少视频分 P 信息"))?;
+        .ok_or(CoreError::Source("来源缺少视频分段 信息"))?;
     let selected = if let Some(cid) = item.cid.filter(|&cid| cid > 0) {
         tracks
             .iter()
@@ -406,7 +406,7 @@ fn remote_track(data: &Value, item: &RemoteItem) -> Result<Track, CoreError> {
     } else {
         tracks.first()
     };
-    let selected = selected.ok_or(CoreError::NotFound("原视频分 P 已无法访问"))?;
+    let selected = selected.ok_or(CoreError::NotFound("原视频分段 已无法访问"))?;
     Ok(serde_json::from_value(selected.clone())?)
 }
 
@@ -505,7 +505,9 @@ fn link_target(input: &str) -> Result<LinkTarget, CoreError> {
             return Ok(LinkTarget::Video(id, page));
         }
     }
-    Err(CoreError::Invalid("请输入 B 站视频链接、短链接或 BV 号"))
+    Err(CoreError::Invalid(
+        "请输入 B 站视频链接、短链接或 视频编号（BV 号）",
+    ))
 }
 
 fn is_bili_link(url: &Url) -> bool {
@@ -579,9 +581,9 @@ fn get_data(envelope: &Value) -> Result<&Value, CoreError> {
             .filter(|value| value.is_object())
             .ok_or(CoreError::Source("来源缺少有效数据")),
         Some(-352 | -412 | -509) => Err(CoreError::RateLimited),
-        Some(-101 | -403 | 62004 | 62012) => {
-            Err(CoreError::Permission("当前访客或地区无法访问该内容"))
-        }
+        Some(-101 | -403 | 62004 | 62012) => Err(CoreError::Permission(
+            "此视频有访问限制，请确认登录状态和所在地区",
+        )),
         Some(-404 | 62002) => Err(CoreError::NotFound("视频已下架或链接无效")),
         _ => Err(CoreError::Source("来源暂时无法提供内容，请稍后重试")),
     }
@@ -701,7 +703,7 @@ fn video_detail(data: &Value, bvid: &str, requested_page: Option<u32>) -> Result
         });
     }
     if tracks.is_empty() {
-        return Err(CoreError::NotFound("该视频没有可播放的分 P"));
+        return Err(CoreError::NotFound("该视频没有可播放的分段"));
     }
     Ok(json!({ "tracks": tracks, "selected_index": selected_index }))
 }
@@ -765,8 +767,8 @@ mod tests {
     #[test]
     fn history_resolves_the_original_part_even_after_reordering() {
         let data = json!({"title":"合集","pages":[
-            {"cid":30,"page":1,"part":"新分 P","duration":21},
-            {"cid":20,"page":2,"part":"原分 P","duration":45}
+            {"cid":30,"page":1,"part":"新分段","duration":21},
+            {"cid":20,"page":2,"part":"原分段","duration":45}
         ]});
         let mut item = RemoteItem {
             bvid: "BV1GJ411x7h7".into(),

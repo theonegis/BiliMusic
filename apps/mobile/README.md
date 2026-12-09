@@ -64,7 +64,7 @@ adb install build/app/outputs/flutter-apk/app-debug.apk
 
 iOS 使用 WidgetKit 扩展。真机签名时为 `Runner` 和 `NowPlayingWidget` 两个目标开通同一个 App Group，并将 Xcode 项目设置 `BILIMUSIC_WIDGET_APP_GROUP` 改为团队名下的组标识。项目默认值为 `group.cn.tzy.bilimusic`。更换应用 Bundle Identifier 时，扩展标识须使用相同前缀。
 
-Android 使用 `AppWidgetProvider` 与 `RemoteViews`。播放和暂停按钮调用应用的原生媒体前台服务，延续设备上保存的播放队列。
+Android 使用 `AppWidgetProvider` 与 `RemoteViews`。播放和暂停按钮调用应用的原生媒体前台服务，延续设备上保存的播放列表。
 
 ### 修改 Pigeon 接口
 
@@ -74,4 +74,4 @@ Android 使用 `AppWidgetProvider` 与 `RemoteViews`。播放和暂停按钮调�
 dart run pigeon --input pigeons/mobile_api.dart
 ```
 
-默认以访客访问 B 站内容。在「设置 → 哔哩哔哩账号」可以扫码登录或退出，音源访问以 B 站返回的账号权限为准。登录后，可在音乐库访问 B 站收藏夹、稍后再看和站内历史。iOS 使用 Keychain 保存会话，Android 使用 Keystore 保护本机加密会话。
+默认以访客访问 B 站内容。在「设置 → 哔哩哔哩账号」可以扫码登录或退出，音源访问以 B 站返回的账号权限为准。登录后，可在音乐库访问 B 站收藏夹、稍后再看和B 站观看历史。iOS 使用 Keychain 保存会话，Android 使用 Keystore 保护本机加密会话。

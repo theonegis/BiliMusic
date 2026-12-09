@@ -15,7 +15,7 @@ impl Source {
         match self {
             Self::Favorites => "B 站收藏夹",
             Self::WatchLater => "稍后再看",
-            Self::History => "站内历史",
+            Self::History => "B 站观看历史",
         }
     }
 }
@@ -234,7 +234,7 @@ impl Player {
             Ok(ResultData::Append(folder, revision)) => {
                 let count = folder.tracks.len();
                 if count == 0 {
-                    self.remote.message = Some("收藏夹里没有可加入队列的视频。".into());
+                    self.remote.message = Some("收藏夹里没有可加入播放列表的视频。".into());
                 } else {
                     match call(
                         &self.engine,

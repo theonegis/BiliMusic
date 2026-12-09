@@ -22,6 +22,9 @@ trap 'exit 1' HUP INT TERM
 root="$scratch/staging"
 DESTDIR="$root" sh "$packaging_dir/install.sh" "$binary" /usr
 install -D -m 0644 "$license" "$root/usr/share/doc/bilimusic/copyright"
+for notice in LICENSE-APACHE LICENSE-MIT; do
+    install -m 0644 "$packaging_dir/../../../../crates/vendor/xattr/$notice" "$root/usr/share/doc/bilimusic/xattr-$notice"
+done
 
 rpm_root="$scratch/rpm"
 mkdir -p "$rpm_root"/BUILD "$rpm_root"/BUILDROOT "$rpm_root"/RPMS "$rpm_root"/SOURCES "$rpm_root"/SPECS "$rpm_root"/SRPMS
@@ -36,7 +39,7 @@ Version: $version
 Section: sound
 Priority: optional
 Architecture: amd64
-Maintainer: Zhenyu Tan
+Maintainer: Zhenyu Tan <26246669+theonegis@users.noreply.github.com>
 Depends: libc6 (>= 2.35), libasound2 (>= 1.0.16) | libasound2t64, libgcc-s1, libfontconfig1, libfreetype6, libvulkan1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0
 Recommends: xdg-desktop-portal, libsecret-tools
 Homepage: https://github.com/theonegis/BiliMusic

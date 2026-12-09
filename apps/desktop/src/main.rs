@@ -15,11 +15,12 @@ mod model;
 mod remote_library;
 mod views;
 
-use bilimusic_core::Engine;
+use bilimusic_core::{Engine, ThemeAccent};
 use gpui::{
     App, Application, Context, Entity, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
-    PromptLevel, Render, ScrollHandle, Subscription, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowOptions, actions, prelude::*, px, size,
+    PromptLevel, Render, ScrollHandle, ScrollStrategy, Subscription, TitlebarOptions,
+    UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowOptions, actions, prelude::*,
+    px, size,
 };
 use gpui_component::{
     Root, Theme, ThemeMode,
@@ -114,6 +115,9 @@ struct Player {
     remote: remote_library::RemoteLibrary,
     mini: mini::Mini,
     lyrics: LyricStatus,
+    lyrics_open: bool,
+    lyric_scroll: UniformListScrollHandle,
+    lyric_scroll_line: Option<usize>,
     lyric_dir: PathBuf,
     lyric_key: Option<lyrics::TrackKey>,
     lyric_request: u64,
@@ -200,6 +204,9 @@ impl Player {
             remote: remote_library::RemoteLibrary::default(),
             mini: mini::Mini::default(),
             lyrics: LyricStatus::default(),
+            lyrics_open: false,
+            lyric_scroll: UniformListScrollHandle::new(),
+            lyric_scroll_line: None,
             lyric_dir: data.join("lyrics"),
             lyric_key: None,
             lyric_request: 0,
@@ -255,7 +262,7 @@ impl Player {
     }
 
     fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        sync_theme(&self.snapshot.theme, window, cx);
+        sync_theme(&self.snapshot, window, cx);
         if !self.mini.active() {
             chrome::configure(window);
         }
@@ -283,7 +290,7 @@ impl Player {
         self._subscriptions = vec![
             cx.observe_window_appearance(window, |player, window, cx| {
                 if player.snapshot.theme == "system" {
-                    sync_theme("system", window, cx);
+                    sync_theme(&player.snapshot, window, cx);
                 }
                 cx.notify();
             }),
@@ -347,6 +354,8 @@ impl Player {
             return;
         }
         self.lyric_key = key;
+        self.lyric_scroll = UniformListScrollHandle::new();
+        self.lyric_scroll_line = None;
         self.lyric_request = self.lyric_request.wrapping_add(1);
         self.lyrics = LyricStatus::Missing;
         let Some(track) = track else {
@@ -359,6 +368,32 @@ impl Player {
         thread::spawn(move || {
             let _ = tx.send(Reply::LyricsLoaded(request, lyrics::find(&root, &track)));
         });
+    }
+
+    fn toggle_lyrics_view(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_open = !self.lyrics_open;
+        if self.lyrics_open {
+            self.refresh_lyrics();
+            self.lyric_scroll_line = None;
+            self.follow_lyrics(cx);
+        }
+        cx.notify();
+    }
+
+    fn follow_lyrics(&mut self, cx: &mut Context<Self>) {
+        if !self.lyrics_open {
+            return;
+        }
+        let LyricStatus::Ready(lyrics) = &self.lyrics else {
+            return;
+        };
+        let index = lyrics.active(self.position).unwrap_or(0);
+        if self.lyric_scroll_line != Some(index) {
+            self.lyric_scroll_line = Some(index);
+            self.lyric_scroll
+                .scroll_to_item_strict(index, ScrollStrategy::Center);
+            cx.notify();
+        }
     }
 
     fn import_lyrics(&mut self, cx: &mut Context<Self>) {
@@ -374,7 +409,7 @@ impl Player {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("选择当前曲目的 LRC 歌词".into()),
+            prompt: Some("选择这首歌的歌词文件（.lrc）".into()),
         });
         let root = self.lyric_dir.clone();
         let replies = self.tx.clone();
@@ -464,7 +499,7 @@ impl Player {
             .map_or(0, |entry| entry.track.duration_ms);
         self.quality.clear();
         self.error = None;
-        if self.mini.active() {
+        if self.mini.active() || self.lyrics_open {
             self.refresh_lyrics();
         }
         self.set_slider(window, cx);
@@ -564,7 +599,11 @@ impl Player {
     fn submit_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let query = self.search_input.read(cx).value().trim().to_owned();
         if query.is_empty() {
-            self.fail("输入曲名、UP 主、BV 号或 B 站视频链接。", false, cx);
+            self.fail(
+                "输入曲名、UP 主、视频编号（BV 号）或 B 站视频链接。",
+                false,
+                cx,
+            );
             return;
         }
         if is_video_input(&query) {
@@ -740,7 +779,20 @@ impl Player {
 
     fn change_theme(&mut self, theme: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.command(json!({"op":"set_theme","theme":theme}), cx) {
-            sync_theme(theme, window, cx);
+            sync_theme(&self.snapshot, window, cx);
+        }
+    }
+
+    fn change_theme_accent(
+        &mut self,
+        accent: ThemeAccent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if accent != self.snapshot.theme_accent
+            && self.command(json!({"op":"set_theme_accent","accent":accent}), cx)
+        {
+            sync_theme(&self.snapshot, window, cx);
         }
     }
 
@@ -748,7 +800,7 @@ impl Player {
         if self.page != Page::Library && self.remote.source.is_some() {
             self.remote.reset(None);
         }
-        if self.mini.active() {
+        if self.mini.active() || self.lyrics_open {
             self.refresh_lyrics();
         }
         let account_changed = if self.page == Page::Settings && !self.mini.active() {
@@ -813,6 +865,7 @@ impl Player {
                             self.lyric_key = Some(key);
                             self.lyric_request = self.lyric_request.wrapping_add(1);
                             self.lyrics = LyricStatus::Ready(lyrics);
+                            self.lyric_scroll_line = None;
                             self.error = None;
                         }
                         Ok(_) => {}
@@ -876,6 +929,7 @@ impl Player {
                 }
             }
         }
+        self.follow_lyrics(cx);
         self.flush(false);
     }
 }
@@ -901,8 +955,8 @@ fn ratio(position: i64, duration: i64) -> f32 {
     }
 }
 
-fn sync_theme(theme: &str, window: &mut Window, cx: &mut App) {
-    let mode = match theme {
+fn sync_theme(snapshot: &Snapshot, window: &mut Window, cx: &mut App) {
+    let mode = match snapshot.theme.as_str() {
         "dark" => ThemeMode::Dark,
         "light" => ThemeMode::Light,
         _ => match window.appearance() {
@@ -911,7 +965,7 @@ fn sync_theme(theme: &str, window: &mut Window, cx: &mut App) {
         },
     };
     Theme::change(mode, Some(window), cx);
-    views::apply_component_theme(mode == ThemeMode::Dark, cx);
+    views::apply_component_theme(mode == ThemeMode::Dark, snapshot.theme_accent, cx);
 }
 
 fn normal_options(bounds: WindowBounds) -> WindowOptions {
@@ -1036,7 +1090,7 @@ fn main() {
                 name: "文件".into(),
                 items: vec![
                     MenuItem::action("打开本地音频…", OpenFile),
-                    MenuItem::action("关联当前曲目的 LRC 歌词…", ImportLyrics),
+                    MenuItem::action("为这首歌导入歌词…", ImportLyrics),
                 ],
             },
             Menu {

@@ -3,7 +3,7 @@ part of 'mobile_pages.dart';
 enum RemoteLibrarySource {
   favorites('B 站收藏夹', Icons.folder_special_outlined),
   watchLater('稍后再看', Icons.watch_later_outlined),
-  history('站内历史', Icons.history_rounded);
+  history('B 站观看历史', Icons.history_rounded);
 
   const RemoteLibrarySource(this.title, this.icon);
 
@@ -170,7 +170,7 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
     final tracks = records(data['tracks'], (json) => json);
     final skipped = data['skipped'] as int? ?? 0;
     if (tracks.isEmpty) {
-      setState(() => _message = '收藏夹里没有可加入队列的视频。');
+      setState(() => _message = '收藏夹里没有可加入播放列表的视频。');
       return;
     }
     await controller.updateRemoteQueue({
@@ -274,7 +274,7 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
                 ? null
                 : _appendFolder,
             icon: const Icon(Icons.queue_music_rounded),
-            label: const Text('整夹加入队列'),
+            label: const Text('全部加入播放列表'),
           ),
         ),
       if (_error case final error?) ...[

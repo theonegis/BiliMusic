@@ -50,9 +50,9 @@ class _PlayButton extends StatelessWidget {
           shape: const CircleBorder(),
           clipBehavior: Clip.antiAlias,
           child: Ink(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               shape: BoxShape.circle,
-              gradient: _actionGradient,
+              gradient: _actionGradient(context),
             ),
             child: button,
           ),
@@ -96,7 +96,7 @@ class NowPlayingPage extends StatelessWidget {
                       ? Center(
                           child: TextButton(
                             onPressed: () => showQueue(context, controller),
-                            child: const Text('打开播放队列'),
+                            child: const Text('打开播放列表'),
                           ),
                         )
                       : _PlayerBody(
@@ -504,7 +504,7 @@ class _PlayerControls extends StatelessWidget {
           onPressed: () => controller.command('next'),
         ),
         _IconControl(
-          label: '播放队列',
+          label: '播放列表',
           icon: Icons.queue_music_rounded,
           onPressed: () => showQueue(context, controller),
         ),

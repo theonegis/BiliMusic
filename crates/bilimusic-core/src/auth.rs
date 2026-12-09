@@ -53,9 +53,7 @@ impl Cookies {
         cookies
             .valid()
             .then_some(cookies)
-            .ok_or(CoreError::Permission(
-                "哔哩哔哩未返回有效登录凭据，请重新扫码",
-            ))
+            .ok_or(CoreError::Permission("哔哩哔哩未能完成登录，请重新扫码"))
     }
 
     fn valid(&self) -> bool {
@@ -97,12 +95,12 @@ struct Credential {
 
 impl Credential {
     fn decode(value: &str) -> Result<Self, CoreError> {
-        let invalid = CoreError::Permission("本机保存的账号会话无效，请重新扫码");
+        let invalid = CoreError::Permission("保存的登录已失效，请重新扫码");
         if value.len() > 10_000 {
             return Err(invalid);
         }
         let decoded: Self = serde_json::from_str(value)
-            .map_err(|_| CoreError::Permission("本机保存的账号会话无效，请重新扫码"))?;
+            .map_err(|_| CoreError::Permission("保存的登录已失效，请重新扫码"))?;
         if decoded.account.uid == 0
             || decoded.account.name.trim().is_empty()
             || decoded.account.name.chars().count() > 80

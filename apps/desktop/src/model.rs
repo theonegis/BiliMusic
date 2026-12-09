@@ -1,4 +1,4 @@
-use bilimusic_core::Engine;
+use bilimusic_core::{Engine, ThemeAccent};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -91,6 +91,8 @@ pub(crate) struct Snapshot {
     pub history: Vec<Track>,
     pub playlists: Vec<Playlist>,
     pub theme: String,
+    #[serde(default)]
+    pub theme_accent: ThemeAccent,
 }
 
 impl Snapshot {

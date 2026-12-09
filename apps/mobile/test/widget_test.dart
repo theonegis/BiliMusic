@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart'
     show
         BackdropFilter,
         Brightness,
+        ChoiceChip,
         EditableText,
         ListView,
         Offset,
@@ -18,7 +19,7 @@ import 'package:material_ui/material_ui.dart'
 class FakeGateway implements MobileGateway {
   FakeGateway({this.snapshot = const {}});
 
-  final Json snapshot;
+  Json snapshot;
   final _events = StreamController<Json>.broadcast();
   final requests = <Json>[];
   final pendingSearch = <String, Completer<Json>>{};
@@ -32,6 +33,9 @@ class FakeGateway implements MobileGateway {
     if (request['op'] == 'search') {
       final requestId = request['query']! as String;
       return pendingSearch.putIfAbsent(requestId, Completer<Json>.new).future;
+    }
+    if (request['op'] == 'set_theme_accent') {
+      snapshot = {...snapshot, 'theme_accent': request['accent']};
     }
     return snapshot;
   }
@@ -47,6 +51,39 @@ const coast = {
 };
 
 void main() {
+  testWidgets('theme color changes live without switching dark mode', (
+    tester,
+  ) async {
+    final gateway = FakeGateway(snapshot: {'theme': 'dark', 'queue': []});
+    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    final title = find.text('外观');
+    final initial = Theme.of(tester.element(title));
+    expect(initial.brightness, Brightness.dark);
+    await tester.scrollUntilVisible(
+      find.text('堇紫'),
+      140,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(of: find.text('堇紫'), matching: find.byType(ChoiceChip)),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.requests.last, {
+      'op': 'set_theme_accent',
+      'accent': 'violet',
+    });
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    final updated = Theme.of(tester.element(find.byTooltip('设置')));
+    expect(updated.brightness, Brightness.dark);
+    expect(updated.colorScheme.primary, isNot(initial.colorScheme.primary));
+    expect(gateway.snapshot['theme_accent'], 'violet');
+  });
+
   testWidgets('restores a paused track and opens the full player', (
     tester,
   ) async {
@@ -170,10 +207,10 @@ void main() {
         );
         expect(tester.takeException(), isNull);
 
-        await tester.tap(find.byTooltip('播放队列'));
+        await tester.tap(find.byTooltip('播放列表'));
         await tester.pumpAndSettle();
-        expect(find.text('播放队列'), findsOneWidget);
-        expect(find.byTooltip('队列条目操作'), findsWidgets);
+        expect(find.text('播放列表'), findsOneWidget);
+        expect(find.byTooltip('歌曲操作'), findsWidgets);
         expect(tester.takeException(), isNull);
         await tester.tapAt(const Offset(12, 52));
         await tester.pumpAndSettle();

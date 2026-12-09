@@ -102,11 +102,13 @@ class BiliMusicApp extends HookWidget {
 
     return SignalBuilder(
       builder: (context) {
-        final mode = switch (controller.snapshot.value.theme) {
+        final snapshot = controller.snapshot.value;
+        final mode = switch (snapshot.theme) {
           'dark' => ThemeMode.dark,
           'light' => ThemeMode.light,
           _ => ThemeMode.system,
         };
+        final accent = ThemeAccent.fromName(snapshot.themeAccent);
         return ShadApp.custom(
           themeMode: legacy.ThemeMode.values.byName(mode.name),
           appBuilder: (context) => MaterialApp.router(
@@ -114,8 +116,8 @@ class BiliMusicApp extends HookWidget {
             debugShowCheckedModeBanner: false,
             title: 'BiliMusic',
             themeMode: mode,
-            theme: musicTheme(Brightness.light),
-            darkTheme: musicTheme(Brightness.dark),
+            theme: musicTheme(Brightness.light, accent: accent),
+            darkTheme: musicTheme(Brightness.dark, accent: accent),
           ),
         );
       },

@@ -286,7 +286,7 @@ fn decode(
     quality: String,
     duration_ms: i64,
 ) -> Result<Prepared, ServiceError> {
-    let error = || ServiceError::new("codec", "当前音频格式无法解码。");
+    let error = || ServiceError::new("codec", "播放器不支持这种音频格式。");
     let source = MediaSourceStream::new(Box::new(reader), Default::default());
     let probed = symphonia::default::get_probe()
         .format(
@@ -346,7 +346,7 @@ fn to_ms(duration: Duration) -> i64 {
 }
 
 pub(crate) fn local_track(path: &Path) -> Result<Track, String> {
-    let path = path.canonicalize().map_err(|_| "无法定位本地音频文件。")?;
+    let path = path.canonicalize().map_err(|_| "找不到这个音频文件。")?;
     let audio = read_file(&path).map_err(|error| error.message)?;
     Track::local(&path, audio.duration_ms)
 }
@@ -580,7 +580,7 @@ fn audio_loop(
                                 state.position = position;
                                 ready = Some(Event::Position(position));
                             } else {
-                                ready = Some(Event::Notice("当前音轨不支持此处定位。".into()));
+                                ready = Some(Event::Notice("这段音频无法跳到所选位置。".into()));
                             }
                         } else {
                             state.position = position;

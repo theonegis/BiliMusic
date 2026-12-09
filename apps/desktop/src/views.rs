@@ -4,7 +4,7 @@ use crate::remote_library::Source;
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, BoxShadow, ClickEvent, Corner, Div, ElementId,
     FontWeight, Hsla, ImageSource, ObjectFit, Pixels, Resource, SharedString, StyledImage, canvas,
-    div, fill, img, linear_color_stop, linear_gradient, point, relative, rgb,
+    div, fill, img, linear_color_stop, linear_gradient, point, relative, rgb, uniform_list,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Size,
@@ -34,7 +34,9 @@ struct Palette {
 }
 
 impl Palette {
-    fn new(dark: bool) -> Self {
+    fn new(dark: bool, accent: ThemeAccent) -> Self {
+        let origin = Hsla::from(rgb(ThemeAccent::Cyan.rgb()));
+        let seed = Hsla::from(rgb(accent.rgb()));
         let colors = if dark {
             [
                 0x112830, 0x19333d, 0xe7f6f4, 0xabc5cb, 0x85e6d7, 0x214c50, 0x36565d, 0x213f57,
@@ -46,7 +48,14 @@ impl Palette {
                 0xd9eee6, 0xf4faf9, 0x335b62,
             ]
         }
-        .map(|value| Hsla::from(rgb(value)));
+        .map(|value| {
+            let mut color = Hsla::from(rgb(value));
+            if accent != ThemeAccent::Cyan {
+                color.h = (color.h + seed.h - origin.h).rem_euclid(1.);
+                color.s *= (seed.s * 1.7 + 0.12).clamp(0.2, 1.);
+            }
+            color
+        });
         Self {
             base: colors[0],
             paper: colors[1],
@@ -97,8 +106,8 @@ impl Palette {
     }
 }
 
-pub(crate) fn apply_component_theme(dark: bool, cx: &mut App) {
-    let color = Palette::new(dark);
+pub(crate) fn apply_component_theme(dark: bool, accent: ThemeAccent, cx: &mut App) {
+    let color = Palette::new(dark, accent);
     let theme = Theme::global_mut(cx);
     theme.background = color.paper;
     theme.foreground = color.ink;
@@ -116,10 +125,17 @@ pub(crate) fn apply_component_theme(dark: bool, cx: &mut App) {
     } else {
         rgb(0xffffff).into()
     };
-    theme.primary_hover = if dark {
-        rgb(0xaefbee).into()
-    } else {
-        rgb(0x087977).into()
+    theme.primary_hover = match (accent, dark) {
+        (ThemeAccent::Cyan, true) => rgb(0xaefbee).into(),
+        (ThemeAccent::Cyan, false) => rgb(0x087977).into(),
+        (_, true) => Hsla {
+            l: (color.teal.l + 0.10).min(1.),
+            ..color.teal
+        },
+        (_, false) => Hsla {
+            l: (color.teal.l - 0.07).max(0.),
+            ..color.teal
+        },
     };
     theme.primary_active = theme.primary_hover;
     theme.accent = color.tint;
@@ -303,18 +319,19 @@ impl Player {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let dark = cx.theme().mode == ThemeMode::Dark;
-        let color = Palette::new(dark);
+        let color = Palette::new(dark, self.snapshot.theme_accent);
         let viewport = window.viewport_size();
         let wide = viewport.width >= px(1000.);
         let short = viewport.height < px(670.);
         let gutter = px(if wide { 28. } else { 20. });
         let uses_system_caption = cfg!(target_os = "linux")
             && matches!(window.window_decorations(), gpui::Decorations::Server);
-        let queue_visible = if wide {
-            self.queue_open
-        } else {
-            self.narrow_queue_open
-        };
+        let queue_visible = !self.lyrics_open
+            && if wide {
+                self.queue_open
+            } else {
+                self.narrow_queue_open
+            };
         let compact_queue = queue_visible && !wide;
         let page_title = match self.page {
             Page::Discover => "发现",
@@ -322,7 +339,7 @@ impl Player {
             Page::Library => "音乐库",
             Page::Settings => "设置",
         };
-        let page_content = (!compact_queue).then(|| {
+        let page_content = (!self.lyrics_open && !compact_queue).then(|| {
             let (content, scroll) = match self.page {
                 Page::Discover => (self.discover(color, short, cx), &self.discover_scroll),
                 Page::Search => {
@@ -359,6 +376,9 @@ impl Player {
             .on_action(cx.listener(|this, _: &ToggleMini, window, cx| this.switch_mini(window, cx)))
             .on_action(cx.listener(|this, _: &ImportLyrics, _, cx| this.import_lyrics(cx)))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                if this.lyrics_open {
+                    this.toggle_lyrics_view(cx);
+                }
                 this.search_input
                     .update(cx, |input, cx| input.focus(window, cx));
             }))
@@ -383,102 +403,215 @@ impl Player {
                     .child(div().flex_1().min_w_0().truncate().child("BiliMusic"));
                 view.child(chrome::title_bar(brand, color.caption(), window, cx))
             })
-            .child(
-                column()
+            .when(self.lyrics_open, |view| {
+                view.child(self.full_lyrics(color, gutter, cx))
+            })
+            .when(!self.lyrics_open, |view| {
+                view.child(
+                    column()
+                        .flex_1()
+                        .min_h_0()
+                        .relative()
+                        .px(gutter)
+                        .pt(px(21.))
+                        .pb(px(20.))
+                        .gap(px(14.))
+                        .child(div().absolute().inset_0().bg(linear_gradient(
+                            195.,
+                            linear_color_stop(color.tint.opacity(0.7), 0.),
+                            linear_color_stop(color.tint.opacity(0.), 0.79),
+                        )))
+                        .child(
+                            row()
+                                .justify_between()
+                                .min_h(px(40.))
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .text_size(px(28.))
+                                        .line_height(px(36.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(page_title),
+                                )
+                                .child(
+                                    row()
+                                        .p(px(4.))
+                                        .gap(px(3.))
+                                        .rounded(px(12.))
+                                        .bg(color.paper.opacity(0.83))
+                                        .border_1()
+                                        .border_color(color.edge.opacity(0.82))
+                                        .children(
+                                            [
+                                                (
+                                                    "discover",
+                                                    "发现",
+                                                    "bili/discover.svg",
+                                                    Page::Discover,
+                                                ),
+                                                (
+                                                    "library",
+                                                    "音乐库",
+                                                    "bili/library.svg",
+                                                    Page::Library,
+                                                ),
+                                                (
+                                                    "settings",
+                                                    "设置",
+                                                    "icons/settings-2.svg",
+                                                    Page::Settings,
+                                                ),
+                                            ]
+                                            .map(
+                                                |(id, text, path, page)| {
+                                                    label(id, text)
+                                                        .icon(ico(path))
+                                                        .selected(self.page == page)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                if this.page != page {
+                                                                    this.remote.reset(None);
+                                                                }
+                                                                this.page = page;
+                                                                this.narrow_queue_open = false;
+                                                                this.error = None;
+                                                                if page == Page::Settings {
+                                                                    this.login.refresh(
+                                                                        &this.engine,
+                                                                        &this.tx,
+                                                                    );
+                                                                }
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                },
+                                            ),
+                                        ),
+                                ),
+                        )
+                        .child(self.search_bar(color, cx))
+                        .when_some(self.error.as_ref(), |this, message| {
+                            this.child(self.error_bar(message, color, cx))
+                        })
+                        .child(
+                            row()
+                                .flex_1()
+                                .min_h_0()
+                                .items_start()
+                                .gap(SECTION_GAP)
+                                .relative()
+                                .when_some(page_content, |this, content| this.child(content))
+                                .when(queue_visible, |this| {
+                                    this.child(self.queue(color, wide, cx))
+                                }),
+                        ),
+                )
+            })
+            .child(self.dock(color, wide, gutter, queue_visible, cx))
+    }
+
+    fn full_lyrics(&self, color: Palette, gutter: Pixels, cx: &mut Context<Self>) -> Div {
+        let track = self.snapshot.current().map(|entry| &entry.track);
+        let metadata = track.map_or("选择歌曲后查看歌词", |track| track.title.as_str());
+        let import_label = if self.lyric_importing {
+            "正在导入…"
+        } else {
+            "导入歌词"
+        };
+        let mut lyrics_page =
+            column()
+                .flex_1()
+                .min_h_0()
+                .px(gutter)
+                .py(px(16.))
+                .gap(px(12.))
+                .child(
+                    row()
+                        .gap(px(10.))
+                        .child(label("lyrics-back", "返回").on_click(
+                            cx.listener(|player, _, _, cx| player.toggle_lyrics_view(cx)),
+                        ))
+                        .child(
+                            column()
+                                .flex_1()
+                                .min_w_0()
+                                .child(heading("歌词"))
+                                .child(muted(metadata.to_owned(), color).truncate()),
+                        )
+                        .child(
+                            label("lyrics-import", import_label)
+                                .disabled(track.is_none() || self.lyric_importing)
+                                .on_click(cx.listener(|player, _, _, cx| player.import_lyrics(cx))),
+                        ),
+                )
+                .when_some(self.error.as_ref(), |view, message| {
+                    view.child(self.error_bar(message, color, cx))
+                });
+
+        let panel = color.panel().flex_1().min_h_0().overflow_hidden();
+        let content = match &self.lyrics {
+            LyricStatus::Ready(lyrics) => {
+                let player = cx.entity();
+                let active = lyrics.active(self.position);
+                panel.child(
+                    uniform_list("full-lyrics-lines", lyrics.len(), move |range, _, cx| {
+                        let LyricStatus::Ready(lyrics) = &player.read(cx).lyrics else {
+                            return Vec::new();
+                        };
+                        range
+                            .filter_map(|index| {
+                                lyrics.line(index).map(|line| {
+                                    let current = Some(index) == active;
+                                    row().h(px(61.)).justify_center().px(px(12.)).child(
+                                        div()
+                                            .w_full()
+                                            .max_w(px(880.))
+                                            .px(px(12.))
+                                            .py(px(3.))
+                                            .rounded(px(9.))
+                                            .text_center()
+                                            .text_size(px(if current { 23. } else { 18. }))
+                                            .line_height(px(if current { 27. } else { 23. }))
+                                            .line_clamp(2)
+                                            .font_weight(if current {
+                                                FontWeight::BOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(if current {
+                                                color.teal
+                                            } else {
+                                                color.muted
+                                            })
+                                            .when(current, |line| line.bg(color.tint.opacity(0.55)))
+                                            .child(line.text.clone()),
+                                    )
+                                })
+                            })
+                            .collect()
+                    })
+                    .track_scroll(self.lyric_scroll.clone())
                     .flex_1()
                     .min_h_0()
-                    .relative()
-                    .px(gutter)
-                    .pt(px(21.))
-                    .pb(px(20.))
-                    .gap(px(14.))
-                    .child(div().absolute().inset_0().bg(linear_gradient(
-                        195.,
-                        linear_color_stop(color.tint.opacity(0.7), 0.),
-                        linear_color_stop(color.tint.opacity(0.), 0.79),
-                    )))
-                    .child(
-                        row()
-                            .justify_between()
-                            .min_h(px(40.))
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .text_size(px(28.))
-                                    .line_height(px(36.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(page_title),
-                            )
-                            .child(
-                                row()
-                                    .p(px(4.))
-                                    .gap(px(3.))
-                                    .rounded(px(12.))
-                                    .bg(color.paper.opacity(0.83))
-                                    .border_1()
-                                    .border_color(color.edge.opacity(0.82))
-                                    .children(
-                                        [
-                                            (
-                                                "discover",
-                                                "发现",
-                                                "bili/discover.svg",
-                                                Page::Discover,
-                                            ),
-                                            (
-                                                "library",
-                                                "音乐库",
-                                                "bili/library.svg",
-                                                Page::Library,
-                                            ),
-                                            (
-                                                "settings",
-                                                "设置",
-                                                "icons/settings-2.svg",
-                                                Page::Settings,
-                                            ),
-                                        ]
-                                        .map(
-                                            |(id, text, path, page)| {
-                                                label(id, text)
-                                                    .icon(ico(path))
-                                                    .selected(self.page == page)
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        if this.page != page {
-                                                            this.remote.reset(None);
-                                                        }
-                                                        this.page = page;
-                                                        this.narrow_queue_open = false;
-                                                        this.error = None;
-                                                        if page == Page::Settings {
-                                                            this.login
-                                                                .refresh(&this.engine, &this.tx);
-                                                        }
-                                                        cx.notify();
-                                                    }))
-                                            },
-                                        ),
-                                    ),
-                            ),
-                    )
-                    .child(self.search_bar(color, cx))
-                    .when_some(self.error.as_ref(), |this, message| {
-                        this.child(self.error_bar(message, color, cx))
-                    })
-                    .child(
-                        row()
-                            .flex_1()
-                            .min_h_0()
-                            .items_start()
-                            .gap(SECTION_GAP)
-                            .relative()
-                            .when_some(page_content, |this, content| this.child(content))
-                            .when(queue_visible, |this| {
-                                this.child(self.queue(color, wide, cx))
-                            }),
-                    ),
-            )
-            .child(self.dock(color, wide, gutter, queue_visible, cx))
+                    .w_full(),
+                )
+            }
+            state => {
+                let message = match state {
+                    LyricStatus::Loading => "正在读取歌词…",
+                    LyricStatus::Failed(message) => message,
+                    _ if track.is_none() => "播放歌曲后，可以在这里查看歌词。",
+                    _ => "这首歌还没有歌词。你可以导入歌词文件（.lrc）。",
+                };
+                panel
+                    .items_center()
+                    .justify_center()
+                    .p(px(14.))
+                    .child(muted(message.to_owned(), color).text_center())
+            }
+        };
+        lyrics_page = lyrics_page.child(content);
+        lyrics_page
     }
 
     fn search_bar(&self, color: Palette, cx: &mut Context<Self>) -> Div {
@@ -555,7 +688,7 @@ impl Player {
             .map_or("搜索并开始收听", |track| track.title.as_str())
             .to_owned();
         let details = last.map_or(
-            "输入歌曲名称、BV 号或 B 站视频链接。".to_owned(),
+            "输入歌曲名称、视频编号（BV 号）或 B 站视频链接。".to_owned(),
             |track| {
                 if self.position > 0 {
                     format!("{} · {}", track.artist, format_time(self.position))
@@ -750,7 +883,7 @@ impl Player {
             .when(can_return, |card| {
                 card.child(
                     row().child(
-                        label("return-results", "返回搜索结果")
+                        label("return-results", "搜索结果")
                             .on_click(cx.listener(|this, _, _, cx| this.show_results(cx))),
                     ),
                 )
@@ -787,7 +920,7 @@ impl Player {
                             linear_color_stop(color.paper, 0.87),
                         ))
                         .when_some(selected, |header, track| {
-                            let info = format!("{} · {} 个分 P", track.artist, detail.tracks.len());
+                            let info = format!("{} · 共 {} 段", track.artist, detail.tracks.len());
                             header
                                 .child(cover(&track.cover_url, &track.title, 58., color))
                                 .child(track_labels(&track.title, &info, color))
@@ -796,14 +929,14 @@ impl Player {
                             Button::new("play-all-parts")
                                 .small()
                                 .primary()
-                                .label("从所选分 P 播放")
+                                .label("播放所选分段")
                                 .disabled(tracks.is_empty())
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.play_tracks(tracks.clone(), index, window, cx)
                                 })),
                         ),
                 )
-                .child(heading("视频分 P").px(px(6.)).pt(px(6.)))
+                .child(heading("视频分段").px(px(6.)).pt(px(6.)))
                 .children(detail.tracks.iter().enumerate().map(|(i, track)| {
                     self.track_row(
                         "parts",
@@ -819,7 +952,7 @@ impl Player {
         }
         let Some(results) = &self.results else {
             return section
-                .child(muted("输入关键词、BV 号或视频链接。", color).p(px(10.)))
+                .child(muted("输入关键词、视频编号（BV 号）或视频链接。", color).p(px(10.)))
                 .into_any_element();
         };
         let term = self.query.clone();
@@ -894,17 +1027,19 @@ impl Player {
             .child(cover(&video.cover_url, &video.title, ROW_COVER, color))
             .child(track_labels(&video.title, &video.artist, color))
             .child(timestamp(video.duration_ms, color))
-            .child(label(("detail-video", index), "分 P").on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.start_lookup(
-                        Lookup::Detail {
-                            input: input.clone(),
-                            play: false,
-                        },
-                        cx,
-                    );
-                },
-            )))
+            .child(
+                label(("detail-video", index), "查看分段").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.start_lookup(
+                            Lookup::Detail {
+                                input: input.clone(),
+                                play: false,
+                            },
+                            cx,
+                        );
+                    },
+                )),
+            )
             .child(
                 control(("play-video", index), "bili/play.svg", "播放").on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -981,7 +1116,7 @@ impl Player {
                             },
                         )))
                         .child(
-                            label("remote-append", "整夹加入队列")
+                            label("remote-append", "全部加入播放列表")
                                 .primary()
                                 .disabled(
                                     state.busy
@@ -1287,7 +1422,7 @@ impl Player {
             "正在检查登录状态…".into()
         } else {
             match &self.login.session {
-                Session::Guest => "访客模式".into(),
+                Session::Guest => "未登录".into(),
                 Session::Expired => "登录已过期，请重新扫码。".into(),
                 Session::SignedIn {
                     name,
@@ -1297,7 +1432,7 @@ impl Player {
                     name,
                     persistent: false,
                 } => {
-                    format!("已登录 · {name}（仅本次会话）")
+                    format!("已登录 · {name}（仅本次使用有效）")
                 }
             }
         };
@@ -1357,14 +1492,14 @@ impl Player {
                     let instruction = if attempt.scanned {
                         "已扫码，请在手机上确认登录。"
                     } else {
-                        "打开哔哩哔哩客户端，扫描二维码登录。"
+                        "打开哔哩哔哩 App，扫描二维码登录。"
                     };
                     panel.child(
-                        row()
-                            .flex_wrap()
-                            .gap(px(14.))
+                        column()
+                            .items_center()
+                            .gap(px(10.))
                             .child(login_qr_view(attempt.code.clone()))
-                            .child(muted(instruction, color)),
+                            .child(muted(instruction, color).text_center()),
                     )
                 },
             )
@@ -1393,7 +1528,36 @@ impl Player {
                                     }))
                             },
                         ),
-                    )),
+                    ))
+                    .child(heading("主题色").text_size(px(14.)))
+                    .child(
+                        row().flex_wrap().gap(px(6.)).children(
+                            ThemeAccent::ALL
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, accent)| {
+                                    Button::new(("theme-accent", index))
+                                        .small()
+                                        .ghost()
+                                        .selected(self.snapshot.theme_accent == accent)
+                                        .tooltip(accent.label())
+                                        .child(
+                                            row()
+                                                .gap(px(6.))
+                                                .child(
+                                                    div()
+                                                        .size(px(12.))
+                                                        .rounded_full()
+                                                        .bg(rgb(accent.rgb())),
+                                                )
+                                                .child(accent.label()),
+                                        )
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.change_theme_accent(accent, window, cx);
+                                        }))
+                                }),
+                        ),
+                    ),
             )
             .child(
                 color
@@ -1420,7 +1584,7 @@ impl Player {
                             }),
                         ),
                     )
-                    .child(muted("自动音质优先选择当前可用、可解码的音轨。", color)),
+                    .child(muted("自动音质优先选择当前可用、设备能播放的音频。", color)),
             )
             .child(
                 color
@@ -1539,7 +1703,7 @@ impl Player {
                 let command = |title, request| menu_item(title, request, menu_action.clone());
                 let mut menu = menu
                     .item(command("下一首播放", json!({"op":"play_next","track":track})))
-                    .item(command("加入队列", json!({"op":"append","track":track})))
+                    .item(command("加入播放列表", json!({"op":"append","track":track})))
                     .item(command(if favorite { "移出喜欢" } else { "加入喜欢" }, json!({"op":"toggle_favorite","track":track})));
                 for (id, name) in &lists {
                     menu = menu.item(menu_item(format!("加入「{name}」"), json!({
@@ -1589,7 +1753,7 @@ impl Player {
             .p(px(12.))
             .gap(px(7.))
             .child(
-                row().justify_between().child(heading("播放队列")).child(
+                row().justify_between().child(heading("播放列表")).child(
                     row()
                         .gap(px(4.))
                         .when(length > 0, |row| {
@@ -1606,7 +1770,7 @@ impl Player {
                             )))
                         })
                         .child(
-                            control("queue-close", "icons/close.svg", "关闭播放队列").on_click(
+                            control("queue-close", "icons/close.svg", "关闭播放列表").on_click(
                                 cx.listener(move |this, _, _, cx| {
                                     if wide {
                                         this.queue_open = false;
@@ -1653,7 +1817,7 @@ impl Player {
                     .overflow_y_scroll()
                     .gap(px(3.))
                     .when(length > usize::from(current.is_some()), |list| {
-                        list.child(muted("队列曲目", color).py(px(4.)))
+                        list.child(muted("列表中的歌曲", color).py(px(4.)))
                     })
                     .children(
                         self.snapshot
@@ -1717,7 +1881,7 @@ impl Player {
                     .into_any_element()
             })
             .child(
-                control(("queue-menu", id as usize), "bili/more.svg", "队列操作")
+                control(("queue-menu", id as usize), "bili/more.svg", "歌曲操作")
                     .dropdown_menu_with_anchor(Corner::TopRight, move |mut menu, _, _| {
                         if index > 0 {
                             menu = menu.item(menu_item(
@@ -1734,7 +1898,7 @@ impl Player {
                             ));
                         }
                         menu.item(menu_item(
-                            "从队列移除",
+                            "从播放列表移除",
                             json!({"op":"remove","id":id}),
                             dispatch.clone(),
                         ))
@@ -1802,12 +1966,29 @@ impl Player {
                     .min_w_0()
                     .flex_shrink_0()
                     .gap(px(10.))
-                    .child(cover(
-                        current.map_or("", |track| track.cover_url.as_str()),
-                        &current_title,
-                        if wide { 46. } else { 40. },
-                        color,
-                    ))
+                    .child(
+                        Button::new("lyrics-cover")
+                            .ghost()
+                            .p_0()
+                            .flex_shrink_0()
+                            .with_size(px(if wide { 46. } else { 40. }))
+                            .rounded(px(9.))
+                            .selected(self.lyrics_open)
+                            .tooltip(if self.lyrics_open {
+                                "关闭歌词"
+                            } else {
+                                "查看歌词"
+                            })
+                            .child(cover(
+                                current.map_or("", |track| track.cover_url.as_str()),
+                                &current_title,
+                                if wide { 46. } else { 40. },
+                                color,
+                            ))
+                            .on_click(
+                                cx.listener(|player, _, _, cx| player.toggle_lyrics_view(cx)),
+                            ),
+                    )
                     .child(track_labels(&current_title, &subtitle, color))
                     .when_some(favorite_button, |this, button| this.child(button)),
             )
@@ -1931,13 +2112,16 @@ impl Player {
                     .child(ico("bili/volume.svg").text_color(color.teal))
                     .child(Slider::new(&self.volume_slider).w(px(if wide { 54. } else { 46. })))
                     .child(
-                        control("queue-toggle", "bili/queue.svg", "播放队列")
+                        control("queue-toggle", "bili/queue.svg", "播放列表")
                             .selected(queue_open)
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                let was_showing_lyrics = this.lyrics_open;
+                                this.lyrics_open = false;
                                 if wide {
-                                    this.queue_open = !this.queue_open;
+                                    this.queue_open = was_showing_lyrics || !this.queue_open;
                                 } else {
-                                    this.narrow_queue_open = !this.narrow_queue_open;
+                                    this.narrow_queue_open =
+                                        was_showing_lyrics || !this.narrow_queue_open;
                                 }
                                 cx.notify();
                             })),
@@ -1959,7 +2143,10 @@ impl Player {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let color = Palette::new(cx.theme().mode == ThemeMode::Dark);
+        let color = Palette::new(
+            cx.theme().mode == ThemeMode::Dark,
+            self.snapshot.theme_accent,
+        );
         let current = self.snapshot.current().map(|entry| &entry.track);
         let name = current.map_or("迷你播放器", |track| track.title.as_str());
         let artist = current.map_or("请选择曲目", |track| track.artist.as_str());
@@ -1998,7 +2185,7 @@ impl Player {
                         actions
                             .when(current.is_some(), |actions| {
                                 actions.child(
-                                    control("mini-import", "bili/lyrics.svg", "导入 LRC 歌词")
+                                    control("mini-import", "bili/lyrics.svg", "导入歌词文件")
                                         .with_size(px(25.))
                                         .disabled(self.lyric_importing)
                                         .on_click(
@@ -2211,7 +2398,7 @@ impl Player {
                             && !matches!(state, LyricStatus::Loading),
                         |this| {
                             this.child(
-                                label("mini-attach-lyrics", "导入 LRC")
+                                label("mini-attach-lyrics", "导入歌词")
                                     .disabled(self.lyric_importing)
                                     .on_click(
                                         cx.listener(|player, _, _, cx| player.import_lyrics(cx)),

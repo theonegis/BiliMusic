@@ -8,7 +8,7 @@ mod session;
 mod storage;
 
 pub use auth::AccountStore;
-pub use model::Track;
+pub use model::{ThemeAccent, Track};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

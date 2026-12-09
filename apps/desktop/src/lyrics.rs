@@ -31,6 +31,10 @@ impl Lyrics {
     pub fn line(&self, index: usize) -> Option<&Line> {
         self.lines.get(index)
     }
+
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
 }
 
 pub(super) fn key(track: &Track) -> TrackKey {
@@ -74,7 +78,7 @@ pub(super) fn attach(root: &Path, track: &Track, path: &Path) -> Result<Lyrics, 
     let text = read_optional(path)?.ok_or("找不到选中的歌词文件。")?;
     let lyrics = parse(&text)?;
     if text.len() as u64 > FILE_LIMIT {
-        return Err("歌词转换为 UTF-8 后超过 1 MiB。".into());
+        return Err("歌词文件转换后超过 1 MB。".into());
     }
     fs::create_dir_all(root).map_err(|_| "无法创建本机歌词目录。")?;
 
@@ -118,9 +122,9 @@ fn read_optional(path: &Path) -> Result<Option<String>, String> {
         .read_to_end(&mut bytes)
         .map_err(|_| access_error())?;
     if bytes.len() as u64 > FILE_LIMIT {
-        return Err("歌词文件超过 1 MiB。".into());
+        return Err("歌词文件超过 1 MB。".into());
     }
-    let encoding_error = || "请使用 UTF-8 或 UTF-16 编码的 LRC 歌词。".to_owned();
+    let encoding_error = || "请使用 UTF-8 或 UTF-16 编码的 歌词文件（.lrc）。".to_owned();
     for (bom, convert) in [
         ([0xff, 0xfe], u16::from_le_bytes as fn([u8; 2]) -> u16),
         ([0xfe, 0xff], u16::from_be_bytes as fn([u8; 2]) -> u16),
@@ -169,7 +173,7 @@ fn parse(source: &str) -> Result<Lyrics, String> {
         }
     }
     if lines.iter().all(|line| line.text.is_empty()) {
-        return Err("歌词中没有可用的时间戳和文字。".into());
+        return Err("歌词文件缺少歌词文字或每句对应的时间。".into());
     }
     for line in &mut lines {
         line.time_ms = line.time_ms.saturating_add(offset).max(0);

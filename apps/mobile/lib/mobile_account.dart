@@ -75,8 +75,8 @@ class _AccountSettingsState extends State<_AccountSettings> {
           ] else
             _LibraryTile(
               icon: Icons.qr_code_2_rounded,
-              title: _busy ? '正在读取账号状态' : '扫码登录',
-              subtitle: expired ? '登录已过期，请重新扫码' : '访客可继续收听公开音源',
+              title: _busy ? '正在检查登录状态' : '扫码登录',
+              subtitle: expired ? '登录已过期，请重新扫码' : '无需登录即可收听公开视频的音频',
               onTap: _busy ? null : _logIn,
             ),
           if (_error case final error?)

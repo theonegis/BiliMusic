@@ -85,12 +85,12 @@ Future<void> showQueue(BuildContext context, MusicController controller) =>
             children: [
               _sheetTitle(
                 context,
-                '播放队列',
+                '播放列表',
                 action: TextButton(
                   onPressed: state.queue.isEmpty
                       ? null
                       : () async {
-                          if (await _confirm(context, '清空播放队列？')) {
+                          if (await _confirm(context, '清空播放列表？')) {
                             await controller.command('clear_queue');
                           }
                         },
@@ -100,7 +100,7 @@ Future<void> showQueue(BuildContext context, MusicController controller) =>
               if (state.queue.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(20),
-                  child: Text('播放队列为空。'),
+                  child: Text('播放列表为空。'),
                 )
               else
                 Expanded(
@@ -128,7 +128,7 @@ Future<void> showQueue(BuildContext context, MusicController controller) =>
                                 child: Icon(Icons.graphic_eq_rounded, size: 16),
                               ),
                             PopupMenuButton<String>(
-                              tooltip: '队列条目操作',
+                              tooltip: '歌曲操作',
                               onSelected: (action) => switch (action) {
                                 'remove' => controller.command('remove', {
                                   'id': entry.id,
@@ -155,7 +155,7 @@ Future<void> showQueue(BuildContext context, MusicController controller) =>
                                 ),
                                 const PopupMenuItem(
                                   value: 'remove',
-                                  child: Text('移出队列'),
+                                  child: Text('从播放列表移除'),
                                 ),
                               ],
                             ),
@@ -192,7 +192,7 @@ Future<void> showDetail(
     children: [
       _sheetTitle(context, first?.title ?? '视频详情'),
       if (first == null)
-        const Padding(padding: EdgeInsets.all(20), child: Text('此内容没有可选分 P。'))
+        const Padding(padding: EdgeInsets.all(20), child: Text('这个视频没有可播放的分段。'))
       else ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 9),
@@ -427,7 +427,7 @@ Future<void> showTrackActions(
           _sheetTitle(context, track.title),
           for (final option in [
             ('play_next', '下一首播放', Icons.playlist_play_rounded),
-            ('append', '加入播放队列', Icons.queue_music_rounded),
+            ('append', '加入播放列表', Icons.queue_music_rounded),
             ('playlist', '加入歌单', Icons.library_music_outlined),
             (
               'toggle_favorite',

@@ -85,7 +85,7 @@ void main() {
     await _open(tester, gateway, 'B 站收藏夹');
     await tester.tap(find.text('测试收藏夹'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('整夹加入队列'));
+    await tester.tap(find.text('全部加入播放列表'));
     await tester.pumpAndSettle();
     final append = gateway.requests.singleWhere(
       (request) => request['op'] == 'append_tracks',
@@ -106,7 +106,7 @@ void main() {
     'load more after an empty history page and resume the original part',
     (tester) async {
       final gateway = _LibraryGateway();
-      await _open(tester, gateway, '站内历史');
+      await _open(tester, gateway, 'B 站观看历史');
       await tester.tap(find.text('加载更多'));
       await tester.pumpAndSettle();
       expect(

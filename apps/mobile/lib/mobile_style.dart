@@ -7,24 +7,90 @@ const _sea = Color(0xff08766d);
 const _lightInk = Color(0xff15383e);
 const _darkInk = Color(0xffe7f6f4);
 
-ThemeData musicTheme(Brightness brightness) {
+enum ThemeAccent {
+  red('暖红', Color(0xffdf5d68)),
+  orange('橙', Color(0xffeb8c43)),
+  yellow('黄', Color(0xffd9a91c)),
+  green('绿', Color(0xff49a86e)),
+  cyan('极光青', Color(0xff087977)),
+  blue('蓝', Color(0xff4e86d8)),
+  purple('紫', Color(0xff706bdd)),
+  violet('堇紫', Color(0xff9a67cd)),
+  black('墨', Color(0xff22232c));
+
+  const ThemeAccent(this.label, this.color);
+
+  final String label;
+  final Color color;
+
+  static ThemeAccent fromName(String name) =>
+      values.firstWhere((accent) => accent.name == name, orElse: () => cyan);
+}
+
+class _AppearanceAccent extends ThemeExtension<_AppearanceAccent> {
+  const _AppearanceAccent(this.seed, this.strength);
+
+  final Color seed;
+  final double strength;
+
+  Color tint(Color input) {
+    if (strength == 0) return input;
+    final origin = HSLColor.fromColor(ThemeAccent.cyan.color);
+    final target = HSLColor.fromColor(seed);
+    final color = HSLColor.fromColor(input);
+    final saturation = (target.saturation * 1.7 + .12).clamp(.2, 1.0);
+    return color
+        .withHue((color.hue + (target.hue - origin.hue) * strength) % 360)
+        .withSaturation(color.saturation * (1 - strength * (1 - saturation)))
+        .toColor();
+  }
+
+  @override
+  _AppearanceAccent copyWith({Color? seed, double? strength}) =>
+      _AppearanceAccent(seed ?? this.seed, strength ?? this.strength);
+
+  @override
+  _AppearanceAccent lerp(_AppearanceAccent? other, double t) => other == null
+      ? this
+      : _AppearanceAccent(
+          Color.lerp(seed, other.seed, t)!,
+          strength + (other.strength - strength) * t,
+        );
+}
+
+ThemeData musicTheme(
+  Brightness brightness, {
+  ThemeAccent accent = ThemeAccent.cyan,
+}) {
   final light = brightness == Brightness.light;
+  final appearance = _AppearanceAccent(
+    accent.color,
+    accent == ThemeAccent.cyan ? 0 : 1,
+  );
+  final tint = appearance.tint;
   final colors = ColorScheme.fromSeed(
-    seedColor: _petrol,
+    seedColor: tint(_petrol),
     brightness: brightness,
-    primary: light ? const Color(0xff0c666e) : const Color(0xff85e6d7),
-    onPrimary: light ? Colors.white : _dark,
-    primaryContainer: light ? const Color(0xffd4efea) : const Color(0xff214c50),
-    onPrimaryContainer: light ? _lightInk : _darkInk,
-    surface: light ? const Color(0xfff8fcfd) : const Color(0xff19333d),
-    onSurface: light ? _lightInk : _darkInk,
-    onSurfaceVariant: light ? const Color(0xff496870) : const Color(0xffabc5cb),
-    outlineVariant: light ? const Color(0xffcbdfdf) : const Color(0xff36565d),
+    primary: tint(light ? const Color(0xff0c666e) : const Color(0xff85e6d7)),
+    onPrimary: light ? Colors.white : tint(_dark),
+    primaryContainer: tint(
+      light ? const Color(0xffd4efea) : const Color(0xff214c50),
+    ),
+    onPrimaryContainer: tint(light ? _lightInk : _darkInk),
+    surface: tint(light ? const Color(0xfff8fcfd) : const Color(0xff19333d)),
+    onSurface: tint(light ? _lightInk : _darkInk),
+    onSurfaceVariant: tint(
+      light ? const Color(0xff496870) : const Color(0xffabc5cb),
+    ),
+    outlineVariant: tint(
+      light ? const Color(0xffcbdfdf) : const Color(0xff36565d),
+    ),
   );
   final theme = ThemeData(
     brightness: brightness,
-    scaffoldBackgroundColor: light ? _light : _dark,
+    scaffoldBackgroundColor: tint(light ? _light : _dark),
     colorScheme: colors,
+    extensions: [appearance],
   );
   return theme.copyWith(
     textTheme: theme.textTheme.copyWith(
@@ -70,6 +136,11 @@ ThemeData musicTheme(Brightness brightness) {
 }
 
 ColorScheme _colors(BuildContext context) => Theme.of(context).colorScheme;
+List<Color> _accentColors(BuildContext context, List<Color> colors) {
+  final accent = Theme.of(context).extension<_AppearanceAccent>();
+  return accent == null ? colors : colors.map(accent.tint).toList();
+}
+
 bool _isLight(BuildContext context) =>
     Theme.of(context).brightness == Brightness.light;
 
@@ -88,16 +159,19 @@ EdgeInsets _pageInsets(
 LinearGradient _featureGradient(BuildContext context) => LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
-  colors: _isLight(context)
-      ? const [Color(0xfff1faf0), Color(0xffd5eee5), Color(0xffcbe5f3)]
-      : const [Color(0xff2b4545), Color(0xff173b3f), Color(0xff1a3449)],
+  colors: _accentColors(
+    context,
+    _isLight(context)
+        ? const [Color(0xfff1faf0), Color(0xffd5eee5), Color(0xffcbe5f3)]
+        : const [Color(0xff2b4545), Color(0xff173b3f), Color(0xff1a3449)],
+  ),
   stops: const [0, .55, 1],
 );
 
-const _actionGradient = LinearGradient(
+LinearGradient _actionGradient(BuildContext context) => LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
-  colors: [_sea, _petrol],
+  colors: _accentColors(context, const [_sea, _petrol]),
 );
 
 class _Atmosphere extends StatelessWidget {
@@ -118,7 +192,10 @@ class _Atmosphere extends StatelessWidget {
     if (MediaQuery.highContrastOf(context)) {
       return AnnotatedRegion(
         value: overlay,
-        child: ColoredBox(color: light ? _light : _dark, child: child),
+        child: ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: child,
+        ),
       );
     }
     return AnnotatedRegion(
@@ -128,9 +205,12 @@ class _Atmosphere extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: light
-                ? const [Color(0xfff4faf8), _light, Color(0xffe2eff5)]
-                : const [Color(0xff192c32), _dark, Color(0xff152738)],
+            colors: _accentColors(
+              context,
+              light
+                  ? const [Color(0xfff4faf8), _light, Color(0xffe2eff5)]
+                  : const [Color(0xff192c32), _dark, Color(0xff152738)],
+            ),
             stops: const [0, .55, 1],
           ),
         ),
@@ -141,9 +221,12 @@ class _Atmosphere extends StatelessWidget {
                   ? const Alignment(.13, -.59)
                   : const Alignment(.71, -.78),
               radius: player ? .88 : .94,
-              colors: light
-                  ? const [Color(0xffc2e7df), Color(0x00c2e7df)]
-                  : const [Color(0xff23464a), Color(0x0023464a)],
+              colors: _accentColors(
+                context,
+                light
+                    ? const [Color(0xffc2e7df), Color(0x00c2e7df)]
+                    : const [Color(0xff23464a), Color(0x0023464a)],
+              ),
             ),
           ),
           child: child,
@@ -198,9 +281,12 @@ class SurfacePanel extends StatelessWidget {
         ? LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: light
-                ? const [Color(0x46ffffff), Color(0x1bc1e5df)]
-                : const [Color(0x30648394), Color(0x1024525b)],
+            colors: _accentColors(
+              context,
+              light
+                  ? const [Color(0x46ffffff), Color(0x1bc1e5df)]
+                  : const [Color(0x30648394), Color(0x1024525b)],
+            ),
           )
         : highContrast
         ? null
@@ -456,7 +542,7 @@ class _PrimaryAction extends StatelessWidget {
     final highContrast = MediaQuery.highContrastOf(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: highContrast ? null : _actionGradient,
+        gradient: highContrast ? null : _actionGradient(context),
         borderRadius: radius,
       ),
       child: FilledButton.icon(

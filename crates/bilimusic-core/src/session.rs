@@ -2,7 +2,7 @@ use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
-use crate::model::{Mode, Playlist, QueueEntry, Request, Theme, Track};
+use crate::model::{Mode, Playlist, QueueEntry, Request, Theme, ThemeAccent, Track};
 
 const FAVORITES_ID: i64 = 1;
 const HISTORY_LIMIT: usize = 500;
@@ -17,6 +17,8 @@ pub(crate) struct Session {
     history: Vec<Track>,
     playlists: Vec<Playlist>,
     theme: Theme,
+    #[serde(default)]
+    theme_accent: ThemeAccent,
     next_id: i64,
     shuffle: Shuffle,
 }
@@ -35,6 +37,7 @@ impl Default for Session {
                 tracks: Vec::new(),
             }],
             theme: Theme::System,
+            theme_accent: ThemeAccent::default(),
             next_id: 2,
             shuffle: Shuffle::default(),
         }
@@ -175,6 +178,7 @@ impl Session {
                 }
             }
             Request::SetTheme { theme } => self.theme = theme,
+            Request::SetThemeAccent { accent } => self.theme_accent = accent,
             Request::CreatePlaylist { name } => {
                 let name = playlist_name(&name)?;
                 let id = self.allocate_id();
@@ -239,7 +243,7 @@ impl Session {
             Request::HistoryRemove { bvid, cid } => {
                 self.history.retain(|track| !track.matches(&bvid, cid));
             }
-            _ => return Err(CoreError::Invalid("该操作不修改播放会话")),
+            _ => return Err(CoreError::Invalid("无法执行此播放操作")),
         }
         Ok(())
     }
@@ -276,7 +280,7 @@ impl Session {
         self.queue
             .iter()
             .position(|entry| entry.id == id)
-            .ok_or(CoreError::NotFound("队列中找不到这首曲目"))
+            .ok_or(CoreError::NotFound("播放列表中找不到这首歌"))
     }
 
     fn set_current(&mut self, id: Option<i64>) {
@@ -381,7 +385,8 @@ impl Session {
     pub(crate) fn public_snapshot(&self) -> serde_json::Value {
         serde_json::json!({
             "queue": self.queue, "current_id": self.current_id, "position_ms": self.position_ms,
-            "mode": self.mode, "history": self.history, "playlists": self.playlists, "theme": self.theme
+            "mode": self.mode, "history": self.history, "playlists": self.playlists,
+            "theme": self.theme, "theme_accent": self.theme_accent
         })
     }
 }

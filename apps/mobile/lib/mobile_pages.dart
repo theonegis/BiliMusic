@@ -107,9 +107,9 @@ class MobileShell extends StatelessWidget {
                             0,
                           ),
                           leading: const _IconTile(Icons.queue_music_rounded),
-                          title: const Text('播放队列'),
+                          title: const Text('播放列表'),
                           trailing: _IconControl(
-                            label: '从队列播放',
+                            label: '播放第一首',
                             icon: Icons.play_arrow_rounded,
                             selected: true,
                             onPressed: () => controller.command('play'),
@@ -256,7 +256,7 @@ class _MiniPlayer extends StatelessWidget {
               ),
               _PlayButton(controller, large: false),
               IconButton(
-                tooltip: '播放队列',
+                tooltip: '播放列表',
                 color: colors.primary,
                 onPressed: () => showQueue(context, controller),
                 icon: const Icon(Icons.queue_music_rounded, size: 23),
@@ -639,7 +639,7 @@ class SearchPage extends HookWidget {
               _EmptyCard(
                 icon: Icons.travel_explore_rounded,
                 message: controller.query.value.isEmpty
-                    ? '输入关键词、视频链接或 BV 号。'
+                    ? '输入关键词、视频链接或 视频编号（BV 号）。'
                     : '没有找到符合条件的内容。',
               ),
             if (results.isNotEmpty)
@@ -857,7 +857,9 @@ class SettingsPage extends StatelessWidget {
             Expanded(
               child: SignalBuilder(
                 builder: (context) {
-                  final theme = controller.snapshot.value.theme;
+                  final snapshot = controller.snapshot.value;
+                  final theme = snapshot.theme;
+                  final accent = ThemeAccent.fromName(snapshot.themeAccent);
                   const options = [
                     ('system', '跟随系统', Icons.settings_suggest_outlined),
                     ('light', '浅色', Icons.light_mode_outlined),
@@ -895,17 +897,61 @@ class SettingsPage extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 22),
+                      const SizedBox(height: 13),
                       Text(
-                        '音源与播放',
-                        style: Theme.of(context).textTheme.titleLarge,
+                        '主题色',
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
+                      const SizedBox(height: 8),
+                      SurfacePanel(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              for (final option in ThemeAccent.values)
+                                ChoiceChip(
+                                  label: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: option.color,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const SizedBox.square(
+                                          dimension: 12,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(option.label),
+                                    ],
+                                  ),
+                                  selected: option == accent,
+                                  showCheckmark: false,
+                                  onSelected: (selected) {
+                                    if (selected) {
+                                      unawaited(
+                                        controller.command('set_theme_accent', {
+                                          'accent': option.name,
+                                        }),
+                                      );
+                                    }
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      Text('播放', style: Theme.of(context).textTheme.titleLarge),
                       const SizedBox(height: 9),
                       const SurfacePanel(
                         child: _LibraryTile(
                           icon: Icons.graphic_eq_rounded,
                           title: '自动音质',
-                          subtitle: '按当前权限与设备兼容能力选择音轨',
+                          subtitle: '根据账号权限和设备自动选择音质',
                         ),
                       ),
                       const SizedBox(height: 22),

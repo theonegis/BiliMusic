@@ -3,8 +3,9 @@ use crate::model::{QueueEntry, Video, format_time};
 use crate::remote_library::Source;
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, BoxShadow, ClickEvent, Corner, Div, ElementId,
-    FontWeight, Hsla, ImageSource, ObjectFit, Pixels, Resource, SharedString, StyledImage, canvas,
-    div, fill, img, linear_color_stop, linear_gradient, point, relative, rgb, uniform_list,
+    EntityInputHandler, FontWeight, Hsla, ImageSource, ObjectFit, Pixels, Resource, SharedString,
+    StyledImage, canvas, div, fill, img, linear_color_stop, linear_gradient, point, relative, rgb,
+    uniform_list,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Size,
@@ -646,13 +647,29 @@ impl Player {
             .border_color(color.edge)
             .bg(color.paper)
             .child(ico("icons/search.svg").text_color(color.teal))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.search_input)
-                        .appearance(false)
-                        .cleanable(true),
+            .child(div().flex_1().min_w_0().child(
+                Input::new(&self.search_input).appearance(false).when(
+                    !self.search_input.read(cx).value().is_empty(),
+                    |input| {
+                        input.suffix(
+                            Button::new("search-clear")
+                                .icon(ico("bili/broom.svg"))
+                                .tooltip("清除搜索内容")
+                                .ghost()
+                                .xsmall()
+                                .tab_stop(false)
+                                .text_color(color.muted)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.search_input.update(cx, |state, cx| {
+                                        let end = state.value().encode_utf16().count();
+                                        state.replace_text_in_range(Some(0..end), "", window, cx);
+                                        state.focus(window, cx);
+                                    });
+                                })),
+                        )
+                    },
                 ),
-            )
+            ))
             .child(
                 Button::new("search-submit")
                     .primary()

@@ -305,10 +305,10 @@ impl Player {
             cx.subscribe_in(
                 &self.search_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.submit_search(window, cx);
-                    }
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.submit_search(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 },
             ),
             cx.subscribe_in(

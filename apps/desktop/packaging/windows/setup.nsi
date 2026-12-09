@@ -8,6 +8,10 @@ InstallDirRegKey HKCU "Software\BiliMusic" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
+!ifndef VideoLicenseFile
+!define VideoLicenseFile "..\licenses\VIDEO-LICENSES.txt"
+!endif
+
 !define MUI_ICON "BiliMusic.ico"
 !define MUI_UNICON "BiliMusic.ico"
 !insertmacro MUI_PAGE_LICENSE "${LicenseFile}"
@@ -23,6 +27,7 @@ Section "BiliMusic" Main
     SetOutPath "$INSTDIR"
     File /oname=BiliMusic.exe "${DesktopBinary}"
     File /oname=LICENSE.txt "${LicenseFile}"
+    File /oname=VIDEO-LICENSES.txt "${VideoLicenseFile}"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortCut "$SMPROGRAMS\BiliMusic.lnk" "$INSTDIR\BiliMusic.exe"
     WriteRegStr HKCU "Software\BiliMusic" "InstallDir" "$INSTDIR"
@@ -39,6 +44,7 @@ Section "Uninstall"
     Delete "$SMPROGRAMS\BiliMusic.lnk"
     Delete "$INSTDIR\BiliMusic.exe"
     Delete "$INSTDIR\LICENSE.txt"
+    Delete "$INSTDIR\VIDEO-LICENSES.txt"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\BiliMusic"

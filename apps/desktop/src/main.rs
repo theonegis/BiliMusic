@@ -10,13 +10,13 @@ mod chrome;
 mod lan_sync;
 mod login;
 mod login_qr;
-mod lyrics;
 mod mini;
 mod model;
 mod remote_library;
+mod video;
 mod views;
 
-use bilimusic_core::{Engine, ThemeAccent};
+use bilimusic_core::{Engine, ThemeAccent, lyrics};
 use gpui::{
     App, Application, Context, Entity, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
     PromptLevel, Render, ScrollHandle, ScrollStrategy, Subscription, TitlebarOptions,
@@ -123,6 +123,8 @@ struct Player {
     mini: mini::Mini,
     lyrics: LyricStatus,
     lyrics_open: bool,
+    video: video::Video,
+    position_observed: Instant,
     lyric_scroll: UniformListScrollHandle,
     lyric_scroll_line: Option<usize>,
     lyric_dir: PathBuf,
@@ -213,6 +215,8 @@ impl Player {
             mini: mini::Mini::default(),
             lyrics: LyricStatus::default(),
             lyrics_open: false,
+            video: video::Video::default(),
+            position_observed: Instant::now(),
             lyric_scroll: UniformListScrollHandle::new(),
             lyric_scroll_line: None,
             lyric_dir: data.join("lyrics"),
@@ -341,16 +345,16 @@ impl Player {
                 .push(cx.observe_window_bounds(window, |_, window, _| chrome::configure(window)));
         }
         self.window_poll = Some(cx.spawn_in(window, async |view, cx| {
+            let mut delay = Duration::from_millis(100);
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
-                if view
-                    .update_in(cx, |this, window, cx| this.poll(window, cx))
-                    .is_err()
-                {
+                cx.background_executor().timer(delay).await;
+                let Ok(video) = view.update_in(cx, |this, window, cx| {
+                    this.poll(window, cx);
+                    this.video.enabled && !this.mini.active()
+                }) else {
                     break;
-                }
+                };
+                delay = Duration::from_millis(if video { 33 } else { 100 });
             }
         }));
     }
@@ -392,6 +396,7 @@ impl Player {
 
     fn toggle_lyrics_view(&mut self, cx: &mut Context<Self>) {
         self.lyrics_open = !self.lyrics_open;
+        self.set_video(false, cx);
         if self.lyrics_open {
             self.refresh_lyrics();
             self.lyric_scroll_line = None;
@@ -400,8 +405,40 @@ impl Player {
         cx.notify();
     }
 
+    fn set_video(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.video.enabled = enabled;
+        self.refresh_video(cx);
+        if !self.video.enabled {
+            self.lyric_scroll_line = None;
+            self.follow_lyrics(cx);
+        }
+        cx.notify();
+    }
+
+    fn refresh_video(&mut self, cx: &mut Context<Self>) {
+        let track = self.snapshot.current().map(|entry| &entry.track);
+        self.video.enabled &= track.is_some_and(|track| track.local_path.is_none());
+        if self.video.enabled
+            && let Some(track) = track
+        {
+            self.video
+                .start(&self.engine, track.clone(), self.video_position(), cx);
+        } else {
+            self.video.clear(cx);
+        }
+    }
+
+    fn video_position(&self) -> i64 {
+        let elapsed = if self.play_state == Playback::Playing {
+            self.position_observed.elapsed().as_millis().min(150) as i64
+        } else {
+            0
+        };
+        (self.position + elapsed).min(self.duration.max(self.position))
+    }
+
     fn follow_lyrics(&mut self, cx: &mut Context<Self>) {
-        if !self.lyrics_open {
+        if !self.lyrics_open || self.video.enabled {
             return;
         }
         let LyricStatus::Ready(lyrics) = &self.lyrics else {
@@ -512,6 +549,7 @@ impl Player {
         self.wants_play = false;
         self.play_state = Playback::Paused;
         self.position = self.snapshot.position_ms;
+        self.position_observed = Instant::now();
         self.last_saved_position = self.position;
         self.duration = self
             .snapshot
@@ -522,6 +560,7 @@ impl Player {
         if self.mini.active() || self.lyrics_open {
             self.refresh_lyrics();
         }
+        self.refresh_video(cx);
         self.set_slider(window, cx);
         if play {
             self.start_playback(cx);
@@ -537,6 +576,7 @@ impl Player {
         self.error = None;
         if self.current_loaded {
             self.audio.set_playing(true);
+            self.position_observed = Instant::now();
             self.play_state = Playback::Playing;
             self.record_play(cx);
         } else if self.play_state != Playback::Loading {
@@ -909,6 +949,7 @@ impl Player {
                 } => {
                     self.current_loaded = true;
                     self.position = position_ms;
+                    self.position_observed = Instant::now();
                     if duration_ms > 0 {
                         self.duration = duration_ms;
                     }
@@ -926,6 +967,7 @@ impl Player {
                 }
                 audio::Event::Position(position) => {
                     self.position = position;
+                    self.position_observed = Instant::now();
                     self.set_slider(window, cx);
                     cx.notify();
                 }
@@ -952,6 +994,9 @@ impl Player {
                     self.fail(error, false, cx);
                 }
             }
+        }
+        if self.video.enabled && self.video.poll(self.video_position(), window, cx) {
+            cx.notify();
         }
         self.follow_lyrics(cx);
         self.flush(false);

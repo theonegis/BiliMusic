@@ -1,0 +1,164 @@
+package cn.tzy.bilimusic
+
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.TextureView
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@UnstableApi
+internal class MusicVideoFactory(private val audio: BiliMusicPlayer) :
+    PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+    override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
+        val arguments = args as? Map<*, *>
+        return MusicVideoView(
+            context, audio, arguments?.get("bvid") as? String ?: "",
+            (arguments?.get("cid") as? Number)?.toLong() ?: 0L,
+        )
+    }
+}
+
+@UnstableApi
+private class MusicVideoView(
+    context: Context,
+    private val audio: BiliMusicPlayer,
+    private val bvid: String,
+    private val cid: Long,
+) : PlatformView {
+    private val main = Handler(Looper.getMainLooper())
+    private val surface = TextureView(context)
+    private val message = TextView(context).apply {
+        text = "正在加载视频…"
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+    }
+    private val root = FrameLayout(context).apply {
+        setBackgroundColor(Color.BLACK)
+        addView(surface, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
+        addView(message, FrameLayout.LayoutParams(-1, -1))
+    }
+    private var aspect = 16f / 9
+    private var disposed = false
+    private var needsSeek = true
+    private var video: ExoPlayer? = null
+    private val sync = object : Runnable {
+        override fun run() {
+            syncToAudio()
+            main.postDelayed(this, 150)
+        }
+    }
+
+    init {
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
+        message.setOnClickListener { if (video == null && !disposed) load() }
+        load()
+    }
+
+    override fun getView(): View = root
+
+    override fun dispose() {
+        disposed = true
+        stop()
+    }
+
+    private fun load() {
+        message.isClickable = false
+        message.text = "正在加载视频…"
+        message.visibility = View.VISIBLE
+        audio.videoStream(bvid, cid) { result ->
+            if (disposed) return@videoStream
+            val data = result.optJSONObject("data")
+            val url = data?.optString("url").orEmpty()
+            if (!result.optBoolean("ok") || url.isEmpty()) {
+                fail()
+                return@videoStream
+            }
+            val headers = data?.optJSONObject("headers")
+            val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(
+                headers?.keys()?.asSequence()?.associateWith { headers.getString(it) }.orEmpty(),
+            )
+            val picture = ExoPlayer.Builder(root.context).build()
+            video = picture
+            picture.trackSelectionParameters = picture.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .build()
+            picture.volume = 0f
+            picture.setVideoTextureView(surface)
+            picture.addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.height == 0) return
+                    aspect = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height
+                    fit()
+                }
+
+                override fun onRenderedFirstFrame() { message.visibility = View.GONE }
+                override fun onPlayerError(error: PlaybackException) { main.post { if (video === picture) fail() } }
+            })
+            val item = MediaItem.fromUri(url)
+            val position = audio.videoPosition(bvid, cid)?.first ?: 0
+            picture.setMediaSource(ProgressiveMediaSource.Factory(http).createMediaSource(item), position)
+            needsSeek = true
+            picture.prepare()
+            main.post(sync)
+        }
+    }
+
+    private fun syncToAudio() {
+        val picture = video ?: return
+        val (position, playing) = audio.videoPosition(bvid, cid) ?: run {
+            picture.pause()
+            return
+        }
+        if (!root.isShown) {
+            picture.pause()
+            needsSeek = true
+            return
+        }
+        if (picture.playbackState == Player.STATE_READY) {
+            val tolerance = if (playing) 400L else 120L
+            if (needsSeek || abs(picture.currentPosition - position) > tolerance) picture.seekTo(position)
+            needsSeek = false
+        }
+        picture.playWhenReady = playing
+    }
+
+    private fun fit() {
+        if (root.width <= 0 || root.height <= 0 || !aspect.isFinite() || aspect <= 0) return
+        val width = minOf(root.width, (root.height * aspect).roundToInt())
+        val height = minOf(root.height, (width / aspect).roundToInt())
+        val layout = surface.layoutParams as FrameLayout.LayoutParams
+        if (layout.width == width && layout.height == height) return
+        surface.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.CENTER)
+    }
+
+    private fun fail() {
+        stop()
+        message.text = "视频暂时无法播放，点按重试"
+        message.isClickable = true
+        message.visibility = View.VISIBLE
+    }
+
+    private fun stop() {
+        main.removeCallbacks(sync)
+        video?.release()
+        video = null
+    }
+}

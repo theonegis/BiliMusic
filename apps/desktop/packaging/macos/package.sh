@@ -33,6 +33,7 @@ mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$iconset"
 install -m 755 "$binary" "$bundle/Contents/MacOS/BiliMusic"
 install -m 644 "$packaging_dir/Info.plist" "$bundle/Contents/Info.plist"
 install -m 644 "$packaging_dir/../../../../LICENSE" "$bundle/Contents/Resources/LICENSE.txt"
+install -m 644 "$packaging_dir/../licenses/VIDEO-LICENSES.txt" "$bundle/Contents/Resources/VIDEO-LICENSES.txt"
 mkdir -p "$bundle/Contents/Resources/licenses/xattr"
 for notice in LICENSE-APACHE LICENSE-MIT; do
     install -m 644 "$packaging_dir/../../../../crates/vendor/xattr/$notice" "$bundle/Contents/Resources/licenses/xattr/$notice"

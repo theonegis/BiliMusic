@@ -11,18 +11,19 @@ mod online;
 
 const FILE_LIMIT: u64 = 1024 * 1024;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Line {
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Line {
     pub time_ms: i64,
     pub text: String,
 }
 
-pub(super) struct Lyrics {
+#[derive(serde::Serialize)]
+pub struct Lyrics {
     lines: Vec<Line>,
     online: bool,
 }
 
-pub(super) type TrackKey = (String, i64);
+pub type TrackKey = (String, i64);
 
 impl Lyrics {
     pub fn active(&self, position: i64) -> Option<usize> {
@@ -44,7 +45,7 @@ impl Lyrics {
     }
 }
 
-pub(super) fn key(track: &Track) -> TrackKey {
+pub fn key(track: &Track) -> TrackKey {
     (track.bvid.clone(), track.cid)
 }
 
@@ -74,7 +75,7 @@ fn find_local(root: &Path, track: &Track) -> Result<Option<Lyrics>, String> {
     Ok(None)
 }
 
-pub(super) fn find(
+pub fn find(
     root: &Path,
     track: &Track,
     is_current: impl Fn() -> bool,
@@ -109,7 +110,7 @@ fn find_with(
     Ok(Some(lyrics))
 }
 
-pub(super) fn attach(root: &Path, track: &Track, path: &Path) -> Result<Lyrics, String> {
+pub fn attach(root: &Path, track: &Track, path: &Path) -> Result<Lyrics, String> {
     if !path
         .extension()
         .and_then(|ext| ext.to_str())

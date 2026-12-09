@@ -304,6 +304,14 @@ impl Bilibili {
     }
 
     pub(crate) fn stream(&self, track: &Track, skip: usize) -> Result<Value, CoreError> {
+        playable_stream(&self.dash(track)?, track, skip)
+    }
+
+    pub(crate) fn video_stream(&self, track: &Track) -> Result<Value, CoreError> {
+        playable_video(&self.dash(track)?, track)
+    }
+
+    fn dash(&self, track: &Track) -> Result<Value, CoreError> {
         track.validate()?;
         if track.local_path.is_some() {
             return Err(CoreError::Invalid("本地音频应由设备直接打开"));
@@ -318,8 +326,7 @@ impl Bilibili {
                 ("fourk", "1"),
             ],
         )?;
-        let data = get_data(&envelope)?;
-        playable_stream(data, track, skip)
+        Ok(get_data(&envelope)?.clone())
     }
 
     fn signing_key(&self) -> Result<String, CoreError> {
@@ -721,26 +728,7 @@ fn playable_stream(data: &Value, track: &Track, skip: usize) -> Result<Value, Co
             if !mime.starts_with("audio/") {
                 return None;
             }
-            let primary = item["baseUrl"]
-                .as_str()
-                .or_else(|| item["base_url"].as_str());
-            let backups = item["backupUrl"]
-                .as_array()
-                .or_else(|| item["backup_url"].as_array());
-            let url = primary
-                .into_iter()
-                .chain(backups.into_iter().flatten().filter_map(Value::as_str))
-                .find_map(|url| {
-                    trusted_asset_url(
-                        url,
-                        &[
-                            "bilivideo.com",
-                            "bilivideo.cn",
-                            "bilibili.com",
-                            "akamaized.net",
-                        ],
-                    )
-                })?;
+            let url = stream_url(item)?;
             Some((item["bandwidth"].as_u64().unwrap_or(0), url, mime))
         })
         .collect();
@@ -748,7 +736,6 @@ fn playable_stream(data: &Value, track: &Track, skip: usize) -> Result<Value, Co
     let (bandwidth, url, mime) = streams
         .get(skip)
         .ok_or(CoreError::Source("该内容当前没有可用的音频流"))?;
-    let referer = format!("{WEB}video/{}/", track.bvid);
     let quality = if *bandwidth > 0 {
         format!("{} kbps", bandwidth / 1_000)
     } else {
@@ -756,8 +743,65 @@ fn playable_stream(data: &Value, track: &Track, skip: usize) -> Result<Value, Co
     };
     Ok(json!({
         "url": url, "mime": mime, "quality": quality,
-        "headers": { REFERER.as_str(): referer, USER_AGENT.as_str(): CLIENT_NAME }
+        "headers": stream_headers(track),
     }))
+}
+
+fn playable_video(data: &Value, track: &Track) -> Result<Value, CoreError> {
+    let url = data["dash"]["video"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            item["codecid"].as_u64() == Some(7)
+                || item["codecs"]
+                    .as_str()
+                    .is_some_and(|codec| codec.starts_with("avc1."))
+        })
+        .filter_map(|item| {
+            let height = item["height"].as_u64()?;
+            let width = item["width"].as_u64()?;
+            if !(1..=1920).contains(&width) || !(1..=1080).contains(&height) {
+                return None;
+            }
+            // Prefer a moderate 480p picture, including portrait videos.
+            let edge = width.min(height);
+            Some(((edge > 480, edge.abs_diff(480)), stream_url(item)?))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, url)| url)
+        .ok_or(CoreError::Source("该曲目暂时没有可播放的视频"))?;
+    Ok(json!({"url": url, "mime": "video/mp4", "headers": stream_headers(track)}))
+}
+
+fn stream_headers(track: &Track) -> Value {
+    json!({
+        REFERER.as_str(): format!("{WEB}video/{}/", track.bvid),
+        USER_AGENT.as_str(): CLIENT_NAME,
+    })
+}
+
+fn stream_url(item: &Value) -> Option<String> {
+    let primary = item["baseUrl"]
+        .as_str()
+        .or_else(|| item["base_url"].as_str());
+    let backups = item["backupUrl"]
+        .as_array()
+        .or_else(|| item["backup_url"].as_array());
+    primary
+        .into_iter()
+        .chain(backups.into_iter().flatten().filter_map(Value::as_str))
+        .find_map(|url| {
+            trusted_asset_url(
+                url,
+                &[
+                    "bilivideo.com",
+                    "bilivideo.cn",
+                    "bilibili.com",
+                    "akamaized.net",
+                ],
+            )
+        })
 }
 
 #[cfg(test)]
@@ -853,5 +897,32 @@ mod tests {
             "https://cdn.bilivideo.com/low.m4s"
         );
         assert!(playable_stream(&data, &track, 2).is_err());
+    }
+
+    #[test]
+    fn picture_uses_the_matching_part_and_a_supported_codec_at_modest_resolution() {
+        let track = Track {
+            bvid: "BV1GJ411x7h7".into(),
+            cid: 20,
+            title: "示例".into(),
+            artist: String::new(),
+            cover_url: String::new(),
+            duration_ms: 10_000,
+            local_path: None,
+        };
+        let data = json!({"dash": {"video": [
+            {"codecid": 12, "width": 852, "height": 480, "baseUrl": "https://cdn.bilivideo.com/hevc.m4s"},
+            {"codecid": 7, "width": 1280, "height": 720, "baseUrl": "https://cdn.bilivideo.com/large.m4s"},
+            {"codecs": "avc1.64001f", "width": 480, "height": 852,
+             "base_url": "https://example.org/not-allowed", "backup_url": ["https://cdn.bilivideo.com/portrait.m4s"]},
+            {"codecid": 7, "width": 640, "height": 360, "baseUrl": "https://cdn.bilivideo.com/small.m4s"}
+        ]}});
+        let stream = playable_video(&data, &track).unwrap();
+        assert_eq!(stream["url"], "https://cdn.bilivideo.com/portrait.m4s");
+        assert_eq!(
+            stream["headers"]["referer"],
+            "https://www.bilibili.com/video/BV1GJ411x7h7/"
+        );
+        assert!(playable_video(&json!({"dash":{"audio":[{}]}}), &track).is_err());
     }
 }

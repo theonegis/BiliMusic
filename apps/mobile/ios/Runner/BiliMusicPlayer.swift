@@ -98,6 +98,31 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
     MobileHostApiSetup.setUp(binaryMessenger: messenger, api: self)
   }
 
+  fileprivate func videoPosition(bvid: String, cid: Int64) -> (Int64, Bool)? {
+    guard matchesVideo(bvid: bvid, cid: cid) else { return nil }
+    let time = player.currentTime().seconds
+    if loadedID == currentID, player.currentItem?.status == .readyToPlay, time.isFinite, time >= 0 {
+      return (Int64(time * 1000), player.timeControlStatus == .playing)
+    }
+    return (position, false)
+  }
+
+  fileprivate func videoStream(bvid: String, cid: Int64, completion: @escaping (Json) -> Void) {
+    guard matchesVideo(bvid: bvid, cid: cid), let track = currentTrack else {
+      completion(failure("当前曲目已切换"))
+      return
+    }
+    network.async {
+      let result = core(["op": "video_stream", "track": track])
+      DispatchQueue.main.async { completion(result) }
+    }
+  }
+
+  private func matchesVideo(bvid: String, cid: Int64) -> Bool {
+    guard let track = currentTrack else { return false }
+    return track["bvid"] as? String == bvid && (track["cid"] as? NSNumber)?.int64Value == cid
+  }
+
   deinit {
     if let periodic { player.removeTimeObserver(periodic) }
   }
@@ -132,7 +157,7 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
       }
       return
     }
-    if op.hasPrefix("remote_") || ["search", "detail", "auth_status", "auth_start", "auth_poll", "auth_cancel", "auth_logout"].contains(op) {
+    if op.hasPrefix("remote_") || ["search", "detail", "lyrics", "auth_status", "auth_start", "auth_poll", "auth_cancel", "auth_logout"].contains(op) {
       let executor = op == "auth_cancel" ? store : network
       executor.async {
         let response = core(request)
@@ -506,5 +531,164 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
     info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(position) / 1000
     info[MPNowPlayingInfoPropertyPlaybackRate] = status == "playing" ? 1.0 : 0.0
     center.nowPlayingInfo = info
+  }
+}
+
+final class MusicVideoFactory: NSObject, FlutterPlatformViewFactory {
+  private let audio: BiliMusicPlayer
+
+  init(audio: BiliMusicPlayer) { self.audio = audio }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    let arguments = args as? Json ?? [:]
+    return MusicVideoPlatformView(surface: MusicVideoSurface(
+      frame: frame, audio: audio, bvid: arguments["bvid"] as? String ?? "",
+      cid: (arguments["cid"] as? NSNumber)?.int64Value ?? 0
+    ))
+  }
+}
+
+private final class MusicVideoPlatformView: NSObject, FlutterPlatformView {
+  private let surface: MusicVideoSurface
+  init(surface: MusicVideoSurface) { self.surface = surface }
+  func view() -> UIView { surface }
+}
+
+private final class MusicVideoSurface: UIView {
+  override class var layerClass: AnyClass { AVPlayerLayer.self }
+
+  private weak var audio: BiliMusicPlayer?
+  private let bvid: String
+  private let cid: Int64
+  private let picture = AVPlayer()
+  private let message = UIButton(type: .system)
+  private var loader: AudioResourceLoader?
+  private var itemStatus: NSKeyValueObservation?
+  private var pictureReady: NSKeyValueObservation?
+  private var timer: Timer?
+  private var generation = 0
+  private var needsSeek = true
+  private var seeking = false
+
+  private var pictureLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+
+  init(frame: CGRect, audio: BiliMusicPlayer, bvid: String, cid: Int64) {
+    self.audio = audio
+    self.bvid = bvid
+    self.cid = cid
+    super.init(frame: frame)
+    backgroundColor = .black
+    picture.isMuted = true
+    pictureLayer.videoGravity = .resizeAspect
+    pictureLayer.player = picture
+    message.setTitleColor(.white, for: .normal)
+    message.addTarget(self, action: #selector(load), for: .touchUpInside)
+    message.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    message.frame = bounds
+    addSubview(message)
+    pictureReady = pictureLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] layer, _ in
+      DispatchQueue.main.async {
+        if layer.isReadyForDisplay && self?.picture.currentItem?.status == .readyToPlay {
+          self?.message.isHidden = true
+        }
+      }
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  deinit {
+    timer?.invalidate()
+    loader?.close()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { stop() } else { load() }
+  }
+
+  @objc private func load() {
+    stop()
+    let request = generation
+    message.isHidden = false
+    message.isEnabled = false
+    message.setTitle("正在加载视频…", for: .normal)
+    audio?.videoStream(bvid: bvid, cid: cid) { [weak self] response in
+      guard let self, self.window != nil, self.generation == request else { return }
+      guard response["ok"] as? Bool == true, let stream = response["data"] as? Json,
+            let address = stream["url"] as? String, let url = URL(string: address),
+            let loader = AudioResourceLoader(url: url, headers: stream["headers"] as? [String: String] ?? [:],
+                                             mime: "video/mp4") else {
+        self.fail()
+        return
+      }
+      self.loader = loader
+      let asset = AVURLAsset(url: loader.assetURL)
+      asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+      let item = AVPlayerItem(asset: asset)
+      self.itemStatus = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+        DispatchQueue.main.async {
+          guard let self, self.picture.currentItem === item else { return }
+          if item.status == .failed { self.fail() }
+          if item.status == .readyToPlay { self.syncToAudio() }
+        }
+      }
+      self.picture.replaceCurrentItem(with: item)
+      self.timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+        self?.syncToAudio()
+      }
+    }
+  }
+
+  private func syncToAudio() {
+    guard window != nil, UIApplication.shared.applicationState == .active,
+          let (position, playing) = audio?.videoPosition(bvid: bvid, cid: cid) else {
+      picture.pause()
+      needsSeek = true
+      return
+    }
+    if !playing { picture.pause() }
+    guard picture.currentItem?.status == .readyToPlay, !seeking else { return }
+    let current = picture.currentTime().seconds
+    let tolerance = playing ? 0.4 : 0.12
+    if needsSeek || !current.isFinite || abs(current - Double(position) / 1000) > tolerance {
+      seeking = true
+      needsSeek = false
+      let request = generation
+      picture.seek(to: CMTime(value: position, timescale: 1000),
+                   toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        DispatchQueue.main.async {
+          guard let self, self.generation == request else { return }
+          self.seeking = false
+        }
+      }
+    } else if playing && picture.rate == 0 {
+      picture.play()
+    }
+  }
+
+  private func stop() {
+    generation += 1
+    timer?.invalidate()
+    timer = nil
+    itemStatus = nil
+    picture.pause()
+    picture.replaceCurrentItem(with: nil)
+    loader?.close()
+    loader = nil
+    seeking = false
+    needsSeek = true
+  }
+
+  private func fail() {
+    stop()
+    message.isHidden = false
+    message.isEnabled = true
+    message.setTitle("视频暂时无法播放，点按重试", for: .normal)
   }
 }

@@ -537,16 +537,32 @@ impl Player {
                         column()
                             .flex_1()
                             .min_w_0()
-                            .child(heading("歌词"))
+                            .child(heading("正在播放"))
                             .child(muted(metadata.to_owned(), color).truncate()),
                     )
-                    .child(
-                        label("lyrics-import", import_label)
+                    .when(track.is_some_and(|track| track.local_path.is_none()), |row| {
+                        row.child(
+                            label("playback-display-lyrics", "歌词")
+                                .selected(!self.video.enabled)
+                                .on_click(cx.listener(|player, _, _, cx| player.set_video(false, cx))),
+                        )
+                        .child(
+                            label("playback-display-video", "视频")
+                                .selected(self.video.enabled)
+                                .on_click(cx.listener(|player, _, _, cx| {
+                                    if !player.video.enabled {
+                                        player.set_video(true, cx);
+                                    }
+                                })),
+                        )
+                    })
+                    .when(!self.video.enabled, |row| {
+                        row.child(label("lyrics-import", import_label)
                             .disabled(track.is_none() || self.lyric_importing)
-                            .on_click(cx.listener(|player, _, _, cx| player.import_lyrics(cx))),
-                    )
+                            .on_click(cx.listener(|player, _, _, cx| player.import_lyrics(cx))))
+                    })
                     .when(
-                        matches!(self.lyrics, LyricStatus::Ready(ref lyrics) if lyrics.is_online()),
+                        !self.video.enabled && matches!(self.lyrics, LyricStatus::Ready(ref lyrics) if lyrics.is_online()),
                         |row| row.child(muted("歌词来源 · LRCLIB", color).flex_shrink_0()),
                     ),
             )
@@ -555,6 +571,37 @@ impl Player {
             });
 
         let panel = color.panel().flex_1().min_h_0().overflow_hidden();
+        if self.video.enabled {
+            let image = self.video.image.as_ref();
+            let error = self.video.error.as_ref();
+            return lyrics_page.child(
+                panel
+                    .bg(rgb(0x090e12))
+                    .items_center()
+                    .justify_center()
+                    .when_some(image, |panel, image| {
+                        panel.child(
+                            img(image.clone())
+                                .size_full()
+                                .object_fit(ObjectFit::Contain),
+                        )
+                    })
+                    .when_some(error, |panel, error| {
+                        panel
+                            .child(div().text_color(rgb(0xffffff)).child(error.clone()))
+                            .child(
+                                label("video-retry", "重试")
+                                    .text_color(rgb(0xffffff))
+                                    .on_click(
+                                        cx.listener(|player, _, _, cx| player.set_video(true, cx)),
+                                    ),
+                            )
+                    })
+                    .when(image.is_none() && error.is_none(), |panel| {
+                        panel.child(div().text_color(rgb(0xffffff)).child("正在加载视频…"))
+                    }),
+            );
+        }
         let content = match &self.lyrics {
             LyricStatus::Ready(lyrics) => {
                 let player = cx.entity();
@@ -2223,7 +2270,9 @@ impl Player {
                             .selected(queue_open)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let was_showing_lyrics = this.lyrics_open;
-                                this.lyrics_open = false;
+                                if was_showing_lyrics {
+                                    this.toggle_lyrics_view(cx);
+                                }
                                 if wide {
                                     this.queue_open = was_showing_lyrics || !this.queue_open;
                                 } else {

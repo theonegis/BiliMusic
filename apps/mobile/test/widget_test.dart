@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:bilimusic/main.dart';
 import 'package:bilimusic/mobile_pages.dart';
 import 'package:bilimusic/music_controller.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
@@ -36,6 +38,15 @@ class FakeGateway implements MobileGateway {
     }
     if (request['op'] == 'set_theme_accent') {
       snapshot = {...snapshot, 'theme_accent': request['accent']};
+    }
+    if (request['op'] == 'lyrics') {
+      return {
+        'lyrics': {
+          'lines': [
+            {'time_ms': 100000, 'text': '这一行跟随播放进度'},
+          ],
+        },
+      };
     }
     return snapshot;
   }
@@ -110,6 +121,45 @@ void main() {
     await tester.tap(find.byTooltip('播放'));
     expect(gateway.requests.map((item) => item['op']), contains('play'));
   });
+
+  testWidgets(
+    'switches lyrics and video without changing the playback session',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final gateway = FakeGateway(
+        snapshot: {
+          'queue': [
+            {'id': 7, 'track': coast},
+          ],
+          'current_id': 7,
+          'position_ms': 102000,
+        },
+      );
+      final controller = MusicController(gateway);
+      await tester.pumpWidget(BiliMusicApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('打开正在播放'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('这一行跟随播放进度'), findsOneWidget);
+      await tester.tap(find.text('视频'));
+      await tester.pumpAndSettle();
+      expect(find.text('这一行跟随播放进度'), findsNothing);
+      expect(controller.position.value, 102000);
+      expect(controller.status.value, 'paused');
+
+      await tester.tap(find.text('歌词'));
+      await tester.pumpAndSettle();
+      expect(find.text('这一行跟随播放进度'), findsOneWidget);
+      expect(controller.position.value, 102000);
+      expect(controller.status.value, 'paused');
+      expect(
+        gateway.requests.map((item) => item['op']),
+        isNot(contains(anyOf('play', 'pause', 'seek'))),
+      );
+    },
+  );
 
   testWidgets('discover cards and navigation share both horizontal edges', (
     tester,

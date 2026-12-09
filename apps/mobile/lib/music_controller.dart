@@ -31,6 +31,8 @@ class Track {
   final int duration;
 
   bool sameAs(Track track) => bvid == track.bvid && cid == track.cid;
+  bool get hasVideo =>
+      json['local_path'] == null && bvid.startsWith('BV') && cid > 0;
 }
 
 class QueueEntry {
@@ -212,6 +214,10 @@ class MusicController {
 
   Future<TrackDetail> detail(String input) async =>
       TrackDetail(await _gateway.call({'op': 'detail', 'input': input}));
+
+  Future<Json> lyrics(Track track) async => object(
+    (await _gateway.call({'op': 'lyrics', 'track': track.json}))['lyrics'],
+  );
 
   Future<Json> accountRequest(String op, {String? attemptId}) =>
       _gateway.call({'op': op, 'attempt_id': ?attemptId});

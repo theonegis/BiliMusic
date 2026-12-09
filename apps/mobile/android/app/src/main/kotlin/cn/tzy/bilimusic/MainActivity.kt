@@ -11,6 +11,9 @@ class MainActivity : FlutterActivity() {
         val player = BiliMusicPlayer.get(applicationContext)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         player.connect(MobileFlutterApi(messenger))
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "bilimusic/video", MusicVideoFactory(player),
+        )
         MobileHostApi.setUp(messenger, object : MobileHostApi {
             override fun call(request: String, callback: (Result<String>) -> Unit) =
                 player.call(request, callback)

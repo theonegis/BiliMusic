@@ -173,6 +173,24 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
     val state: String get() = status
     val active: Boolean get() = wantsPlayback
 
+    fun videoPosition(bvid: String, cid: Long): Pair<Long, Boolean>? {
+        val current = track ?: return null
+        if (current.optString("bvid") != bvid || current.optLong("cid") != cid) return null
+        return if (isCurrentMedia()) player.currentPosition to player.isPlaying else position to false
+    }
+
+    fun videoStream(bvid: String, cid: Long, reply: (JSONObject) -> Unit) {
+        val current = track
+        if (current == null || current.optString("bvid") != bvid || current.optLong("cid") != cid) {
+            reply(playbackError("当前曲目已切换"))
+            return
+        }
+        network.execute {
+            val result = callCore(JSONObject().put("op", "video_stream").put("track", current))
+            main.post { reply(result) }
+        }
+    }
+
     fun systemAction(op: String, position: Long? = null) {
         val resolved = if (op == "toggle") {
             if (wantsPlayback) "pause" else "play"
@@ -204,7 +222,7 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
                     }
                 }
             }
-            "search", "detail", "remote_favorite_folders", "remote_favorite_items",
+            "search", "detail", "lyrics", "remote_favorite_folders", "remote_favorite_items",
             "remote_favorite_tracks", "remote_watch_later", "remote_history", "remote_resolve" -> network.execute {
                 val result = callCore(request)
                 main.post { callback?.invoke(result) }

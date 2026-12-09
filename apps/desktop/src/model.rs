@@ -1,44 +1,7 @@
+pub(crate) use bilimusic_core::Track;
 use bilimusic_core::{Engine, ThemeAccent};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::path::Path;
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Track {
-    pub bvid: String,
-    pub cid: i64,
-    pub title: String,
-    pub artist: String,
-    pub cover_url: String,
-    pub duration_ms: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub local_path: Option<String>,
-}
-
-impl Track {
-    pub fn same_recording(&self, other: &Self) -> bool {
-        self.bvid == other.bvid && self.cid == other.cid
-    }
-
-    pub fn local(path: &Path, duration_ms: i64) -> Result<Self, String> {
-        let path = path.to_str().ok_or("无法读取该文件路径。")?;
-        let hash = Sha256::digest(path.as_bytes());
-        let title = Path::new(path)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or("本地音频");
-        Ok(Self {
-            bvid: format!("local:{hash:x}"),
-            cid: 1,
-            title: title.to_string(),
-            artist: "本地文件".to_string(),
-            cover_url: String::new(),
-            duration_ms,
-            local_path: Some(path.to_string()),
-        })
-    }
-}
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct QueueEntry {

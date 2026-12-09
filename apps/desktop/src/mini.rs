@@ -47,6 +47,9 @@ impl Player {
         if self.mini.switching {
             return;
         }
+        if self.video.enabled {
+            self.set_video(false, cx);
+        }
         self.mini.switching = true;
         let player = cx.entity();
         // GPUI draws during open_window. The Player must be back in the App

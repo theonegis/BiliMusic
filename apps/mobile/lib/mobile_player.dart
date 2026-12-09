@@ -133,7 +133,7 @@ class _PlayerBody extends StatelessWidget {
     return ListView(
       padding: _pageInsets(context, top: 17),
       children: [
-        _AlbumStage(track.cover, key: ValueKey(track.cover)),
+        _PlaybackStage(controller, track),
         const SizedBox(height: 21),
         Row(
           children: [
@@ -263,130 +263,6 @@ class _PlayerBody extends StatelessWidget {
       ],
     );
   }
-}
-
-class _AlbumStage extends HookWidget {
-  const _AlbumStage(this.cover, {super.key});
-
-  final String cover;
-
-  @override
-  Widget build(BuildContext context) {
-    final uri = Uri.tryParse(cover);
-    final hasLight =
-        uri?.scheme == 'https' &&
-        uri!.host.isNotEmpty &&
-        !MediaQuery.highContrastOf(context);
-    final sampled = useState<(Color, Color)?>(null);
-    useEffect(() {
-      if (!hasLight) return null;
-      var visible = true;
-      var received = false;
-      final stream = ResizeImage(
-        NetworkImage(cover),
-        width: 24,
-        height: 24,
-      ).resolve(ImageConfiguration.empty);
-      final listener = ImageStreamListener((artwork, _) async {
-        try {
-          if (received) return;
-          received = true;
-          final colors = await _sampleCover(artwork);
-          if (visible && colors != null) sampled.value = colors;
-        } finally {
-          artwork.dispose();
-        }
-      }, onError: (_, _) {});
-      stream.addListener(listener);
-      return () {
-        visible = false;
-        stream.removeListener(listener);
-      };
-    }, [hasLight, cover]);
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.maxWidth.clamp(
-          0.0,
-          (MediaQuery.sizeOf(context).height * .35).clamp(0.0, 340.0),
-        );
-        final lights = hasLight ? sampled.value : null;
-        return SizedBox(
-          height: size + 12,
-          child: Stack(
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            children: [
-              if (lights != null)
-                Positioned.fill(
-                  left: -12,
-                  right: -12,
-                  top: -25,
-                  bottom: -25,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: const Alignment(0, -.12),
-                          radius: .43,
-                          colors: [
-                            lights.$1.withValues(alpha: .62),
-                            lights.$1.withValues(alpha: 0),
-                          ],
-                        ),
-                      ),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: RadialGradient(
-                            center: const Alignment(0, .12),
-                            radius: .43,
-                            colors: [
-                              lights.$2.withValues(alpha: .48),
-                              lights.$2.withValues(alpha: 0),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              CoverArt(cover, size: size, radius: 24, lit: true),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-Future<(Color, Color)?> _sampleCover(ImageInfo artwork) async {
-  final image = artwork.image;
-  final bytes = await image.toByteData(format: ImageByteFormat.rawRgba);
-  if (bytes == null) return null;
-  final pixels = bytes.buffer.asUint8List(
-    bytes.offsetInBytes,
-    bytes.lengthInBytes,
-  );
-
-  Color average(int from, int to) {
-    var red = 0;
-    var green = 0;
-    var blue = 0;
-    var count = 0;
-    for (var index = from; index < to; index += 4) {
-      if (pixels[index + 3] < 200) continue;
-      red += pixels[index];
-      green += pixels[index + 1];
-      blue += pixels[index + 2];
-      count += 1;
-    }
-    return count == 0
-        ? Colors.transparent
-        : Color.fromARGB(255, red ~/ count, green ~/ count, blue ~/ count);
-  }
-
-  final middle = (image.height ~/ 2) * image.width * 4;
-  return (average(0, middle), average(middle, pixels.length));
 }
 
 class _PlayerTimeline extends HookWidget {

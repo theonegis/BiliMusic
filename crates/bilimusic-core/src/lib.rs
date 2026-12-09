@@ -3,6 +3,7 @@ mod auth;
 mod favorites;
 mod lan;
 mod lan_library;
+pub mod lyrics;
 mod model;
 mod provider;
 mod remote_library;
@@ -85,6 +86,7 @@ struct Inner {
     storage: Mutex<Storage>,
     provider: provider::Bilibili,
     lan: lan::Lan,
+    lyric_dir: std::path::PathBuf,
 }
 
 impl Engine {
@@ -117,6 +119,7 @@ impl Engine {
                 storage: Mutex::new(Storage::open(data_dir)?),
                 provider: provider::Bilibili::new(store)?,
                 lan: lan::Lan::default(),
+                lyric_dir: data_dir.join("lyrics"),
             }),
         };
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -190,6 +193,13 @@ impl Engine {
             Request::Search { query, page } => self.inner.provider.search(&query, page),
             Request::Detail { input } => self.inner.provider.detail(&input),
             Request::Stream { track, skip } => self.inner.provider.stream(&track, skip),
+            Request::VideoStream { track } => self.inner.provider.video_stream(&track),
+            Request::Lyrics { track } => {
+                track.validate()?;
+                let lyrics = lyrics::find(&self.inner.lyric_dir, &track, || true)
+                    .map_err(|_| CoreError::Source("歌词暂时无法获取，请稍后重试"))?;
+                Ok(json!({"lyrics": lyrics}))
+            }
             Request::LanStatus
             | Request::LanStart { .. }
             | Request::LanStop

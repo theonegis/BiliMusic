@@ -111,7 +111,7 @@ void main() {
     await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
     await tester.pumpAndSettle();
 
-    expect(find.text('发现'), findsWidgets);
+    expect(find.text('首页'), findsWidgets);
     await tester.tap(find.byTooltip('打开正在播放'));
     await tester.pumpAndSettle();
 
@@ -161,7 +161,7 @@ void main() {
     },
   );
 
-  testWidgets('discover cards and navigation share both horizontal edges', (
+  testWidgets('home cards and navigation share both horizontal edges', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -204,6 +204,52 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+
+  testWidgets(
+    'library shows liked and custom playlists before playback history',
+    (tester) async {
+      tester.view.physicalSize = const Size(440, 960);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final gateway = FakeGateway(
+        snapshot: {
+          'queue': [],
+          'history': [coast],
+          'playlists': [
+            {'id': 1, 'name': '喜欢', 'tracks': []},
+            {'id': 2, 'name': '通勤歌单', 'tracks': []},
+          ],
+        },
+      );
+      await tester.pumpWidget(
+        BiliMusicApp(controller: MusicController(gateway)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('首页'), findsWidgets);
+      await tester.tap(find.text('音乐库'));
+      await tester.pumpAndSettle();
+
+      final liked = find.text('喜欢');
+      final playlist = find.text('通勤歌单');
+      final history = find.text('播放历史');
+      expect(
+        tester.getTopLeft(liked).dy,
+        lessThan(tester.getTopLeft(playlist).dy),
+      );
+      expect(
+        tester.getTopLeft(playlist).dy,
+        lessThan(tester.getTopLeft(history).dy),
+      );
+      expect(find.text('海岸线'), findsNothing);
+
+      await tester.ensureVisible(history);
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      expect(find.text('海岸线'), findsOneWidget);
+    },
+  );
 
   for (final mode in ['light', 'dark']) {
     testWidgets(
@@ -374,22 +420,21 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a player path for an unknown widget authority remains on Discover',
-    (tester) async {
-      tester.platformDispatcher.defaultRouteNameTestValue =
-          'bilimusic://other/playing';
-      addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+  testWidgets('a player path for an unknown widget authority remains on Home', (
+    tester,
+  ) async {
+    tester.platformDispatcher.defaultRouteNameTestValue =
+        'bilimusic://other/playing';
+    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
 
-      await tester.pumpWidget(
-        BiliMusicApp(controller: MusicController(FakeGateway())),
-      );
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      BiliMusicApp(controller: MusicController(FakeGateway())),
+    );
+    await tester.pumpAndSettle();
 
-      expect(find.text('发现'), findsWidgets);
-      expect(find.text('正在播放'), findsNothing);
-    },
-  );
+    expect(find.text('首页'), findsWidgets);
+    expect(find.text('正在播放'), findsNothing);
+  });
 
   test('a late search result cannot replace the current query', () async {
     final gateway = FakeGateway();

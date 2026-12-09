@@ -3,6 +3,8 @@ use bilimusic_core::{Engine, ThemeAccent};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+pub(crate) const LIKED_PLAYLIST_ID: i64 = 1;
+
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct QueueEntry {
     pub id: i64,
@@ -66,7 +68,7 @@ impl Snapshot {
 
     pub fn is_favorite(&self, track: &Track) -> bool {
         self.playlists.iter().any(|list| {
-            list.id == 1
+            list.id == LIKED_PLAYLIST_ID
                 && list
                     .tracks
                     .iter()

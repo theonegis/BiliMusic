@@ -28,7 +28,9 @@ use gpui_component::{
     input::{InputEvent, InputState},
     slider::{SliderEvent, SliderState},
 };
-use model::{Detail, PlayMode, SearchResult, ServiceError, Snapshot, Track, call};
+use model::{
+    Detail, LIKED_PLAYLIST_ID, PlayMode, SearchResult, ServiceError, Snapshot, Track, call,
+};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -60,7 +62,7 @@ impl Global for ActivePlayer {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
-    Discover,
+    Home,
     Search,
     Library,
     Settings,
@@ -139,7 +141,7 @@ struct Player {
     seek_slider: Entity<SliderState>,
     volume_slider: Entity<SliderState>,
     page: Page,
-    discover_scroll: ScrollHandle,
+    home_scroll: ScrollHandle,
     library_scroll: ScrollHandle,
     settings_scroll: ScrollHandle,
     queue_open: bool,
@@ -230,13 +232,13 @@ impl Player {
             name_input,
             seek_slider,
             volume_slider,
-            page: Page::Discover,
-            discover_scroll: ScrollHandle::new(),
+            page: Page::Home,
+            home_scroll: ScrollHandle::new(),
             library_scroll: ScrollHandle::new(),
             settings_scroll: ScrollHandle::new(),
             queue_open: true,
             narrow_queue_open: false,
-            selected_list: None,
+            selected_list: Some(LIKED_PLAYLIST_ID),
             name_editor: None,
             lookup: None,
             results: None,
@@ -785,6 +787,14 @@ impl Player {
         cx.notify();
     }
 
+    fn open_library_history(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Library;
+        self.selected_list = None;
+        self.name_editor = None;
+        self.error = None;
+        self.choose_remote_source(None, cx);
+    }
+
     fn save_playlist_name(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.name_editor else {
             return;
@@ -805,7 +815,8 @@ impl Player {
                     .playlists
                     .iter()
                     .find(|p| p.name == name)
-                    .map(|p| p.id);
+                    .map(|p| p.id)
+                    .or(Some(LIKED_PLAYLIST_ID));
             }
             self.name_editor = None;
             self.error = None;
@@ -825,7 +836,9 @@ impl Player {
             if selection.await == Ok(1) {
                 let _ = view.update(cx, |this, cx| {
                     if this.command(json!({"op":"delete_playlist","id":id}), cx) {
-                        this.selected_list = None;
+                        if this.selected_list == Some(id) {
+                            this.selected_list = Some(LIKED_PLAYLIST_ID);
+                        }
                     }
                 });
             }

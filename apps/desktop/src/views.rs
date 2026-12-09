@@ -335,14 +335,14 @@ impl Player {
             };
         let compact_queue = queue_visible && !wide;
         let page_title = match self.page {
-            Page::Discover => "发现",
+            Page::Home => "首页",
             Page::Search => "搜索",
             Page::Library => "音乐库",
             Page::Settings => "设置",
         };
         let page_content = (!self.lyrics_open && !compact_queue).then(|| {
             let (content, scroll) = match self.page {
-                Page::Discover => (self.discover(color, short, cx), &self.discover_scroll),
+                Page::Home => (self.home(color, short, cx), &self.home_scroll),
                 Page::Search => {
                     let scroll = if matches!(self.lookup, Some(Lookup::Detail { .. })) {
                         &self.detail_scroll
@@ -379,6 +379,12 @@ impl Player {
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 if this.lyrics_open {
                     this.toggle_lyrics_view(cx);
+                }
+                if this.page == Page::Settings {
+                    this.page = Page::Search;
+                    this.narrow_queue_open = false;
+                    this.error = None;
+                    cx.notify();
                 }
                 this.search_input
                     .update(cx, |input, cx| input.focus(window, cx));
@@ -444,12 +450,7 @@ impl Player {
                                         .border_color(color.edge.opacity(0.82))
                                         .children(
                                             [
-                                                (
-                                                    "discover",
-                                                    "发现",
-                                                    "bili/discover.svg",
-                                                    Page::Discover,
-                                                ),
+                                                ("home", "首页", "bili/home.svg", Page::Home),
                                                 (
                                                     "library",
                                                     "音乐库",
@@ -472,6 +473,12 @@ impl Player {
                                                             move |this, _, _, cx| {
                                                                 if this.page != page {
                                                                     this.remote.reset(None);
+                                                                    if page == Page::Library {
+                                                                        this.selected_list =
+                                                                            Some(LIKED_PLAYLIST_ID);
+                                                                        this.library_scroll =
+                                                                            ScrollHandle::new();
+                                                                    }
                                                                 }
                                                                 this.page = page;
                                                                 this.narrow_queue_open = false;
@@ -490,7 +497,9 @@ impl Player {
                                         ),
                                 ),
                         )
-                        .child(self.search_bar(color, cx))
+                        .when(self.page != Page::Settings, |view| {
+                            view.child(self.search_bar(color, cx))
+                        })
                         .when_some(self.error.as_ref(), |this, message| {
                             this.child(self.error_bar(message, color, cx))
                         })
@@ -760,7 +769,7 @@ impl Player {
             )
     }
 
-    fn discover(&self, color: Palette, short: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn home(&self, color: Palette, short: bool, cx: &mut Context<Self>) -> AnyElement {
         let last = self
             .snapshot
             .current()
@@ -923,13 +932,9 @@ impl Player {
                             .min_h(px(31.))
                             .child(heading("最近播放"))
                             .when(!self.snapshot.history.is_empty(), |bar| {
-                                bar.child(label("show-history", "查看全部").on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.page = Page::Library;
-                                        this.selected_list = None;
-                                        cx.notify();
-                                    },
-                                )))
+                                bar.child(label("show-history", "查看全部").on_click(
+                                    cx.listener(|this, _, _, cx| this.open_library_history(cx)),
+                                ))
                             }),
                     )
                     .when(self.snapshot.history.is_empty(), |card| {
@@ -942,7 +947,7 @@ impl Player {
                     .children(self.snapshot.history.iter().take(5).enumerate().map(
                         |(index, track)| {
                             self.track_row(
-                                "discover",
+                                "home",
                                 index,
                                 track,
                                 TrackContext::History,
@@ -1151,6 +1156,7 @@ impl Player {
                             label("library-local", "本机")
                                 .selected(self.remote.source.is_none())
                                 .on_click(cx.listener(|this, _, _, cx| {
+                                    this.selected_list = Some(LIKED_PLAYLIST_ID);
                                     this.choose_remote_source(None, cx);
                                 })),
                         )
@@ -1327,100 +1333,111 @@ impl Player {
     }
 
     fn local_library(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let show_history = self.selected_list.is_none();
         let playlist = self
             .selected_list
             .and_then(|id| self.snapshot.playlists.iter().find(|list| list.id == id));
-        let tracks = playlist.map_or(self.snapshot.history.as_slice(), |list| {
-            list.tracks.as_slice()
-        });
-        let title = playlist.map_or("最近播放", |list| list.name.as_str());
+        let (title, tracks) = if show_history {
+            ("播放历史", self.snapshot.history.as_slice())
+        } else {
+            playlist.map_or(("喜欢", &[][..]), |list| {
+                let title = if list.id == LIKED_PLAYLIST_ID {
+                    "喜欢"
+                } else {
+                    &list.name
+                };
+                (title, list.tracks.as_slice())
+            })
+        };
         let play_all = tracks.to_vec();
         column()
             .gap(SECTION_GAP)
-            .child(
-                color
-                    .panel()
-                    .p(CARD_GUTTER)
-                    .gap(px(10.))
-                    .child(
-                        row()
-                            .justify_between()
-                            .gap(px(8.))
-                            .child(heading("本机歌单"))
-                            .child(
-                                row()
-                                    .gap(px(5.))
-                                    .child(label("local-file", "打开本地音频").on_click(
-                                        cx.listener(|this, _, _, cx| this.pick_files(cx)),
-                                    ))
-                                    .child(
-                                        Button::new("new-list")
-                                            .small()
-                                            .primary()
-                                            .label("新建歌单")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.edit_playlist_name(
-                                                    LibraryInput::Create,
-                                                    window,
-                                                    cx,
-                                                );
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .when(self.name_editor.is_some(), |this| {
-                        this.child(
+            .when(!show_history, |library| {
+                library.child(
+                    color
+                        .panel()
+                        .p(CARD_GUTTER)
+                        .gap(px(10.))
+                        .child(
                             row()
-                                .gap(px(6.))
-                                .child(Input::new(&self.name_input).w(px(250.)).small())
-                                .child(label("save-list-name", "保存").primary().on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.save_playlist_name(window, cx)
-                                    }),
-                                ))
-                                .child(label("cancel-list-name", "取消").on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.name_editor = None;
-                                        cx.notify();
-                                    },
-                                ))),
+                                .justify_between()
+                                .flex_wrap()
+                                .gap(px(8.))
+                                .child(heading("本机歌单"))
+                                .child(
+                                    row()
+                                        .flex_wrap()
+                                        .gap(px(5.))
+                                        .child(label("library-history", "播放历史").on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.open_library_history(cx)
+                                            }),
+                                        ))
+                                        .child(label("local-file", "打开本地音频").on_click(
+                                            cx.listener(|this, _, _, cx| this.pick_files(cx)),
+                                        ))
+                                        .child(
+                                            Button::new("new-list")
+                                                .small()
+                                                .primary()
+                                                .label("新建歌单")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.edit_playlist_name(
+                                                        LibraryInput::Create,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })),
+                                        ),
+                                ),
                         )
-                    })
-                    .child(
-                        div()
-                            .id("library-tabs")
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .overflow_x_scroll()
-                            .child(
-                                label("history-tab", "最近播放")
-                                    .selected(self.selected_list.is_none())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.selected_list = None;
-                                        cx.notify();
-                                    })),
+                        .when(self.name_editor.is_some(), |this| {
+                            this.child(
+                                row()
+                                    .gap(px(6.))
+                                    .child(Input::new(&self.name_input).w(px(250.)).small())
+                                    .child(label("save-list-name", "保存").primary().on_click(
+                                        cx.listener(|this, _, window, cx| {
+                                            this.save_playlist_name(window, cx)
+                                        }),
+                                    ))
+                                    .child(label("cancel-list-name", "取消").on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.name_editor = None;
+                                            cx.notify();
+                                        }),
+                                    )),
                             )
-                            .children(self.snapshot.playlists.iter().map(|list| {
-                                let id = list.id;
-                                label(
-                                    ("playlist", id as usize),
-                                    if id == 1 {
-                                        "喜欢".into()
-                                    } else {
-                                        list.name.clone()
-                                    },
-                                )
-                                .selected(self.selected_list == Some(id))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.selected_list = Some(id);
-                                        cx.notify();
-                                    },
-                                ))
-                            })),
-                    ),
-            )
+                        })
+                        .child(
+                            div()
+                                .id("library-tabs")
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .overflow_x_scroll()
+                                .children(self.snapshot.playlists.iter().map(|list| {
+                                    let id = list.id;
+                                    label(
+                                        ("playlist", id as usize),
+                                        if id == LIKED_PLAYLIST_ID {
+                                            "喜欢".into()
+                                        } else {
+                                            list.name.clone()
+                                        },
+                                    )
+                                    .selected(self.selected_list == Some(id))
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.selected_list = Some(id);
+                                            this.library_scroll = ScrollHandle::new();
+                                            cx.notify();
+                                        },
+                                    ))
+                                })),
+                        ),
+                )
+            })
             .child(
                 color
                     .panel()
@@ -1430,13 +1447,24 @@ impl Player {
                         row()
                             .justify_between()
                             .gap(px(6.))
+                            .when(show_history, |header| {
+                                header.child(
+                                    control("history-back", "icons/arrow-left.svg", "返回歌单")
+                                        .flex_shrink_0()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.selected_list = Some(LIKED_PLAYLIST_ID);
+                                            this.library_scroll = ScrollHandle::new();
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .child(heading(title.to_owned()).min_w_0().flex_1())
                             .child(
                                 row()
                                     .flex_shrink_0()
                                     .gap(px(3.))
                                     .when_some(
-                                        self.selected_list.filter(|id| *id != 1),
+                                        self.selected_list.filter(|id| *id != LIKED_PLAYLIST_ID),
                                         |buttons, id| {
                                             buttons
                                                 .child(label("rename-list", "重命名").on_click(
@@ -1455,16 +1483,13 @@ impl Player {
                                                 ))
                                         },
                                     )
-                                    .when(
-                                        self.selected_list.is_none() && !tracks.is_empty(),
-                                        |buttons| {
-                                            buttons.child(label("clear-history", "清空").on_click(
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.command(json!({"op":"clear_history"}), cx);
-                                                }),
-                                            ))
-                                        },
-                                    )
+                                    .when(show_history && !tracks.is_empty(), |buttons| {
+                                        buttons.child(label("clear-history", "清空").on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.command(json!({"op":"clear_history"}), cx);
+                                            }),
+                                        ))
+                                    })
                                     .child(
                                         label("play-library", "播放全部")
                                             .primary()
@@ -1476,7 +1501,12 @@ impl Player {
                             ),
                     )
                     .when(tracks.is_empty(), |panel| {
-                        panel.child(muted("添加曲目后，它们会显示在这里。", color).py(px(16.)))
+                        let message = if show_history {
+                            "暂无播放记录。"
+                        } else {
+                            "添加曲目后，它们会显示在这里。"
+                        };
+                        panel.child(muted(message, color).py(px(16.)))
                     })
                     .children(tracks.iter().enumerate().map(|(index, track)| {
                         self.track_row(

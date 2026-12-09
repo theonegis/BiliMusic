@@ -68,8 +68,8 @@ impl AssetSource for Assets {
             "bili/broom.svg" => {
                 r#"<path d="m10 10 7.5-7.5a1.4 1.4 0 0 1 2 2L12 12M9 9l6 6-3.5 6.5A13 13 0 0 1 2.5 12.5L9 9Zm-2 1.2 6.8 6.8M5.1 17.9l4.7-4.7m-2 7.2 4.6-4.6"/>"#
             }
-            "bili/discover.svg" => {
-                r#"<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>"#
+            "bili/home.svg" => {
+                r#"<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/>"#
             }
             "bili/library.svg" => {
                 r#"<rect x="3" y="4" width="4" height="16" rx="1"/><rect x="9" y="4" width="4" height="16" rx="1"/><path d="m15 5 3.7-1 3 15-3.7 1z"/>"#

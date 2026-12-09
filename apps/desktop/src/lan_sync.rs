@@ -101,7 +101,7 @@ impl Player {
                 .selected_list
                 .is_some_and(|id| !self.snapshot.playlists.iter().any(|list| list.id == id))
             {
-                self.selected_list = None;
+                self.selected_list = Some(LIKED_PLAYLIST_ID);
             }
             cx.notify();
         }

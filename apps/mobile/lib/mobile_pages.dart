@@ -144,7 +144,7 @@ class _NavigationDock extends StatelessWidget {
   final ValueChanged<int> select;
 
   static const destinations = [
-    ('发现', Icons.explore_outlined, Icons.explore),
+    ('首页', Icons.home_outlined, Icons.home_rounded),
     ('搜索', Icons.search_rounded, Icons.search_rounded),
     ('音乐库', Icons.library_music_outlined, Icons.library_music),
   ];
@@ -286,8 +286,8 @@ Widget _pageTitle(BuildContext context, String text) => Text(
       ?.copyWith(fontWeight: FontWeight.w800),
 );
 
-class DiscoverPage extends StatelessWidget {
-  const DiscoverPage(this.controller, {super.key});
+class HomePage extends StatelessWidget {
+  const HomePage(this.controller, {super.key});
 
   final MusicController controller;
 
@@ -306,7 +306,7 @@ class DiscoverPage extends StatelessWidget {
       return ListView(
         padding: _pageInsets(context),
         children: [
-          _pageTitle(context, '发现'),
+          _pageTitle(context, '首页'),
           const SizedBox(height: 14),
           SurfacePanel(
             radius: 15,
@@ -337,7 +337,7 @@ class DiscoverPage extends StatelessWidget {
           if (controller.loading.value)
             const LinearProgressIndicator()
           else if (track == null)
-            _DiscoveryHero(
+            _HomeHero(
               title: '开始听歌',
               detail: '从 B 站搜索音乐，或粘贴视频链接。',
               icon: Icons.search_rounded,
@@ -345,7 +345,7 @@ class DiscoverPage extends StatelessWidget {
               onPressed: () => context.go('/search'),
             )
           else
-            _DiscoveryHero(
+            _HomeHero(
               title: playlist?.name ?? track.title,
               detail: [
                 if (playlist != null) track.title,
@@ -414,8 +414,8 @@ class DiscoverPage extends StatelessWidget {
   );
 }
 
-class _DiscoveryHero extends StatelessWidget {
-  const _DiscoveryHero({
+class _HomeHero extends StatelessWidget {
+  const _HomeHero({
     required this.title,
     required this.detail,
     required this.icon,
@@ -677,7 +677,9 @@ class LibraryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
-      final lists = controller.snapshot.value.playlists;
+      final state = controller.snapshot.value;
+      final liked = state.playlists.where((list) => list.id == 1).firstOrNull;
+      final lists = state.playlists.where((list) => list.id != 1).toList();
       return ListView(
         padding: _pageInsets(context),
         children: [
@@ -692,23 +694,25 @@ class LibraryPage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          SurfacePanel(
-            color: _colors(context).primaryContainer,
-            gradient: _featureGradient(context),
-            child: _LibraryTile(
-              icon: Icons.history_rounded,
-              title: '播放历史',
-              subtitle: '${controller.snapshot.value.history.length} 首曲目',
-              onTap: () => showHistory(context, controller),
+          if (liked != null) ...[
+            SurfacePanel(
+              color: _colors(context).primaryContainer,
+              gradient: _featureGradient(context),
+              child: _LibraryTile(
+                icon: Icons.favorite_border_rounded,
+                title: '喜欢',
+                subtitle: '${liked.tracks.length} 首曲目',
+                onTap: () => showPlaylist(context, controller, liked.id),
+              ),
             ),
-          ),
-          const SizedBox(height: 21),
+            const SizedBox(height: 21),
+          ],
           Text('我的歌单', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),
           if (lists.isEmpty)
             const _EmptyCard(
               icon: Icons.library_music_outlined,
-              message: '新建歌单，或把喜欢的曲目加入音乐库。',
+              message: '还没有自建歌单。',
             )
           else
             SurfacePanel(
@@ -717,9 +721,7 @@ class LibraryPage extends StatelessWidget {
                   for (final (index, list) in lists.indexed) ...[
                     if (index > 0) const _TrackDivider(),
                     _LibraryTile(
-                      icon: list.id == 1
-                          ? Icons.favorite_border_rounded
-                          : Icons.library_music_outlined,
+                      icon: Icons.library_music_outlined,
                       title: list.name,
                       subtitle: '${list.tracks.length} 首曲目',
                       onTap: () => showPlaylist(context, controller, list.id),
@@ -728,6 +730,15 @@ class LibraryPage extends StatelessWidget {
                 ],
               ),
             ),
+          const SizedBox(height: 21),
+          SurfacePanel(
+            child: _LibraryTile(
+              icon: Icons.history_rounded,
+              title: '播放历史',
+              subtitle: '${state.history.length} 首曲目',
+              onTap: () => showHistory(context, controller),
+            ),
+          ),
           const SizedBox(height: 21),
           Text('哔哩哔哩', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),

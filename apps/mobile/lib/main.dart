@@ -42,10 +42,7 @@ class BiliMusicApp extends HookWidget {
             branches: [
               StatefulShellBranch(
                 routes: [
-                  GoRoute(
-                    path: '/',
-                    builder: (_, _) => DiscoverPage(controller),
-                  ),
+                  GoRoute(path: '/', builder: (_, _) => HomePage(controller)),
                 ],
               ),
               StatefulShellBranch(

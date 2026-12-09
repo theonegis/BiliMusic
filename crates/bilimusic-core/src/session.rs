@@ -1,7 +1,9 @@
 use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 use crate::CoreError;
+use crate::lan_library::{LanLibrary, LanPlaylist, occurrence_keys, shared_track, track_key};
 use crate::model::{Mode, Playlist, QueueEntry, Request, Theme, ThemeAccent, Track};
 
 const FAVORITES_ID: i64 = 1;
@@ -11,11 +13,15 @@ const HISTORY_LIMIT: usize = 500;
 pub(crate) struct Session {
     queue: Vec<QueueEntry>,
     current_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detached_queue_id: Option<i64>,
     #[serde(skip)]
     position_ms: i64,
     mode: Mode,
     history: Vec<Track>,
     playlists: Vec<Playlist>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    private_playlist_ids: Vec<i64>,
     theme: Theme,
     #[serde(default)]
     theme_accent: ThemeAccent,
@@ -28,6 +34,7 @@ impl Default for Session {
         Self {
             queue: Vec::new(),
             current_id: None,
+            detached_queue_id: None,
             position_ms: 0,
             mode: Mode::Order,
             history: Vec::new(),
@@ -36,6 +43,7 @@ impl Default for Session {
                 name: "喜欢".into(),
                 tracks: Vec::new(),
             }],
+            private_playlist_ids: Vec::new(),
             theme: Theme::System,
             theme_accent: ThemeAccent::default(),
             next_id: 2,
@@ -191,20 +199,26 @@ impl Session {
             Request::RenamePlaylist { id, name } => {
                 editable_playlist(id)?;
                 self.playlist(id)?.name = playlist_name(&name)?;
+                self.private_playlist_ids.retain(|&local| local != id);
             }
             Request::DeletePlaylist { id } => {
                 editable_playlist(id)?;
                 self.playlist(id)?;
                 self.playlists.retain(|list| list.id != id);
+                self.private_playlist_ids.retain(|&local| local != id);
             }
             Request::PlaylistAdd { id, track } => {
                 track.validate()?;
+                let shared = track.local_path.is_none();
                 let tracks = &mut self.playlist(id)?.tracks;
                 if !tracks
                     .iter()
                     .any(|item| item.matches(&track.bvid, track.cid))
                 {
                     tracks.push(track);
+                }
+                if shared {
+                    self.private_playlist_ids.retain(|&local| local != id);
                 }
             }
             Request::PlaylistRemove { id, bvid, cid } => {
@@ -245,7 +259,115 @@ impl Session {
             }
             _ => return Err(CoreError::Invalid("无法执行此播放操作")),
         }
+        if let Some(id) = self.detached_queue_id
+            && self.current_id != Some(id)
+        {
+            self.queue.retain(|entry| entry.id != id);
+            self.shuffle.forget(id);
+            self.detached_queue_id = None;
+        }
         Ok(())
+    }
+
+    pub(crate) fn lan_library(&self) -> LanLibrary {
+        LanLibrary {
+            queue: self
+                .queue
+                .iter()
+                .filter(|entry| Some(entry.id) != self.detached_queue_id)
+                .filter_map(|entry| shared_track(&entry.track))
+                .collect(),
+            favorites: self
+                .playlists
+                .iter()
+                .find(|list| list.id == FAVORITES_ID)
+                .map(|list| list.tracks.iter().filter_map(shared_track).collect())
+                .unwrap_or_default(),
+            playlists: self
+                .playlists
+                .iter()
+                .filter(|list| {
+                    list.id != FAVORITES_ID && !self.private_playlist_ids.contains(&list.id)
+                })
+                .map(|list| LanPlaylist {
+                    name: list.name.clone(),
+                    tracks: list.tracks.iter().filter_map(shared_track).collect(),
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn apply_lan_library(&mut self, library: LanLibrary) {
+        let (shared, mut local): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
+            .into_iter()
+            .enumerate()
+            .partition(|(_, entry)| {
+                entry.track.local_path.is_none() && Some(entry.id) != self.detached_queue_id
+            });
+        let keys = occurrence_keys(&shared, |(_, entry)| track_key(&entry.track));
+        let mut shared: HashMap<_, _> = keys.into_iter().zip(shared).collect();
+        let keys = occurrence_keys(&library.queue, track_key);
+        let mut queue = Vec::with_capacity(keys.len() + local.len());
+        for (key, track) in keys.into_iter().zip(library.queue) {
+            queue.push(
+                shared
+                    .remove(&key)
+                    .map_or_else(|| self.entry(track), |(_, entry)| entry),
+            );
+        }
+        for (_, (index, entry)) in shared {
+            if Some(entry.id) == self.current_id {
+                self.detached_queue_id = Some(entry.id);
+                local.push((index, entry));
+            } else {
+                self.shuffle.forget(entry.id);
+            }
+        }
+        restore_private(&mut queue, local);
+        self.queue = queue;
+
+        let mut playlists = std::mem::take(&mut self.playlists);
+        let favorite_index = playlists.iter().position(|list| list.id == FAVORITES_ID);
+        let mut favorites = favorite_index
+            .map(|index| playlists.remove(index))
+            .unwrap_or_else(|| Playlist {
+                id: FAVORITES_ID,
+                name: "喜欢".into(),
+                tracks: Vec::new(),
+            });
+        let (shared, mut local): (Vec<_>, Vec<_>) = playlists
+            .into_iter()
+            .enumerate()
+            .partition(|(_, list)| !self.private_playlist_ids.contains(&list.id));
+        let keys = occurrence_keys(&shared, |(_, list)| list.name.clone());
+        let mut old: HashMap<_, _> = keys.into_iter().zip(shared).collect();
+        let keys = occurrence_keys(&library.playlists, |list| list.name.clone());
+        let mut playlists = Vec::with_capacity(keys.len() + 1);
+        for (key, synced) in keys.into_iter().zip(library.playlists) {
+            let mut list = old
+                .remove(&key)
+                .map(|(_, list)| list)
+                .unwrap_or_else(|| Playlist {
+                    id: self.allocate_id(),
+                    name: synced.name,
+                    tracks: Vec::new(),
+                });
+            replace_shared_tracks(&mut list.tracks, synced.tracks);
+            playlists.push(list);
+        }
+        // Keep local songs accessible even when a paired device removes their playlist.
+        local.extend(old.into_values().filter_map(|(index, mut list)| {
+            list.tracks.retain(|track| track.local_path.is_some());
+            if list.tracks.is_empty() {
+                return None;
+            }
+            self.private_playlist_ids.push(list.id);
+            Some((index, list))
+        }));
+        restore_private(&mut playlists, local);
+        replace_shared_tracks(&mut favorites.tracks, library.favorites);
+        playlists.insert(0, favorites);
+        self.playlists = playlists;
     }
 
     fn allocate_id(&mut self) -> i64 {
@@ -340,13 +462,17 @@ impl Session {
                     .get(index)
                     .or_else(|| {
                         (self.mode == Mode::RepeatAll)
-                            .then(|| self.queue.first())
+                            .then(|| {
+                                self.queue
+                                    .iter()
+                                    .find(|entry| Some(entry.id) != self.detached_queue_id)
+                            })
                             .flatten()
                     })
                     .map(|entry| entry.id)
             }
         };
-        self.advance_to(next);
+        self.advance_to(next.filter(|id| Some(*id) != self.detached_queue_id));
     }
 
     fn previous(&mut self) {
@@ -399,7 +525,24 @@ fn clamp_position(position_ms: i64, duration_ms: i64) -> i64 {
     }
 }
 
-fn playlist_name(name: &str) -> Result<String, CoreError> {
+fn restore_private<T>(items: &mut Vec<T>, mut private: Vec<(usize, T)>) {
+    private.sort_unstable_by_key(|(index, _)| *index);
+    for (index, value) in private {
+        items.insert(index.min(items.len()), value);
+    }
+}
+
+fn replace_shared_tracks(existing: &mut Vec<Track>, mut shared: Vec<Track>) {
+    let local = std::mem::take(existing)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, track)| track.local_path.is_some())
+        .collect();
+    restore_private(&mut shared, local);
+    *existing = shared;
+}
+
+pub(crate) fn playlist_name(name: &str) -> Result<String, CoreError> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 80 {
         return Err(CoreError::Invalid("请输入 1 到 80 个字符的歌单名称"));

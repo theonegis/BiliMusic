@@ -5,7 +5,7 @@ use crate::CoreError;
 use crate::remote_library::RemoteItem;
 use serde_json::Value;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Track {
     pub bvid: String,
     pub cid: i64,
@@ -143,6 +143,20 @@ impl ThemeAccent {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(crate) enum Request {
     Snapshot,
+    LanStatus,
+    LanStart {
+        address: Option<String>,
+    },
+    LanStop,
+    LanInvite,
+    LanPair {
+        code: String,
+        name: String,
+    },
+    LanSync,
+    LanForget {
+        device_id: Option<String>,
+    },
     AuthStatus,
     AuthStart,
     AuthPoll {

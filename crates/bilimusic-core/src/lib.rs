@@ -1,6 +1,8 @@
 mod activity;
 mod auth;
 mod favorites;
+mod lan;
+mod lan_library;
 mod model;
 mod provider;
 mod remote_library;
@@ -30,6 +32,12 @@ pub enum CoreError {
     Permission(&'static str),
     #[error("{0}")]
     Account(&'static str),
+    #[error("{0}")]
+    Lan(&'static str),
+    #[error("歌单数据过大，无法同步")]
+    LanSize,
+    #[error("配对已失效，请在两端解除配对后重新连接")]
+    LanUnpaired,
     #[error("无法连接哔哩哔哩，请检查网络后重试")]
     Network,
     #[error("哔哩哔哩暂时限制了此请求，请稍后重试")]
@@ -54,6 +62,9 @@ impl CoreError {
             Self::Source(_) => "source_unavailable",
             Self::Permission(_) => "permission",
             Self::Account(_) => "account_required",
+            Self::Lan(_) => "lan_sync",
+            Self::LanSize => "lan_size",
+            Self::LanUnpaired => "lan_unpaired",
             Self::Network => "network",
             Self::RateLimited => "rate_limited",
             Self::SecureStorage => "secure_storage",
@@ -73,9 +84,15 @@ pub struct Engine {
 struct Inner {
     storage: Mutex<Storage>,
     provider: provider::Bilibili,
+    lan: lan::Lan,
 }
 
 impl Engine {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    pub fn lan_library_revision(&self) -> u64 {
+        self.inner.lan.host_revision()
+    }
+
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self, CoreError> {
         #[cfg(target_os = "ios")]
         let vault: Option<Arc<dyn AccountStore>> = Some(Arc::new(auth::IosKeychain));
@@ -95,12 +112,16 @@ impl Engine {
         data_dir: &Path,
         store: Option<Arc<dyn AccountStore>>,
     ) -> Result<Self, CoreError> {
-        Ok(Self {
+        let engine = Self {
             inner: Arc::new(Inner {
                 storage: Mutex::new(Storage::open(data_dir)?),
                 provider: provider::Bilibili::new(store)?,
+                lan: lan::Lan::default(),
             }),
-        })
+        };
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        engine.inner.lan.restore(&engine.inner);
+        Ok(engine)
     }
 
     /// Restore a credential supplied by the native platform's secure storage.
@@ -165,6 +186,13 @@ impl Engine {
             Request::Search { query, page } => self.inner.provider.search(&query, page),
             Request::Detail { input } => self.inner.provider.detail(&input),
             Request::Stream { track, skip } => self.inner.provider.stream(&track, skip),
+            Request::LanStatus
+            | Request::LanStart { .. }
+            | Request::LanStop
+            | Request::LanInvite
+            | Request::LanPair { .. }
+            | Request::LanSync
+            | Request::LanForget { .. } => self.inner.lan.dispatch(&self.inner, request),
             state_request => self.update_library(state_request),
         }
     }

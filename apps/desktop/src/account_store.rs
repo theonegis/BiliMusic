@@ -15,25 +15,47 @@ impl AccountStore for SystemAccountStore {
 #[cfg(target_os = "macos")]
 mod native {
     use super::CoreError;
+    use security_framework::os::macos::keychain::SecKeychain;
     use security_framework::passwords::{
         PasswordOptions, delete_generic_password, generic_password, set_generic_password,
     };
+    use std::sync::Mutex;
 
     const SERVICE: &str = "cn.tzy.bilimusic.desktop.bilibili";
     const ACCOUNT: &str = "default";
     const ITEM_NOT_FOUND: i32 = -25300; // errSecItemNotFound
+    static KEYCHAIN: Mutex<()> = Mutex::new(());
 
     pub(super) fn load() -> Result<Option<String>, CoreError> {
-        match generic_password(PasswordOptions::new_generic_password(SERVICE, ACCOUNT)) {
-            Ok(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|_| CoreError::SecureStorage),
-            Err(error) if error.code() == ITEM_NOT_FOUND => Ok(None),
-            Err(_) => Err(CoreError::SecureStorage),
-        }
+        without_keychain_prompt(|| {
+            match generic_password(PasswordOptions::new_generic_password(SERVICE, ACCOUNT)) {
+                Ok(bytes) => String::from_utf8(bytes)
+                    .map(Some)
+                    .map_err(|_| CoreError::SecureStorage),
+                Err(error) if error.code() == ITEM_NOT_FOUND => Ok(None),
+                Err(_) => Err(CoreError::SecureStorage),
+            }
+        })
+    }
+
+    fn without_keychain_prompt<T>(
+        read: impl FnOnce() -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        // The file-based macOS keychain uses a process-wide interaction setting.
+        // Serialize reads with writes and restore the previous setting on exit.
+        let _keychain = KEYCHAIN.lock().map_err(|_| CoreError::SecureStorage)?;
+        let _interaction = if SecKeychain::user_interaction_allowed()
+            .map_err(|_| CoreError::SecureStorage)?
+        {
+            Some(SecKeychain::disable_user_interaction().map_err(|_| CoreError::SecureStorage)?)
+        } else {
+            None
+        };
+        read()
     }
 
     pub(super) fn store(value: Option<&str>) -> Result<(), CoreError> {
+        let _keychain = KEYCHAIN.lock().map_err(|_| CoreError::SecureStorage)?;
         match value {
             Some(value) => set_generic_password(SERVICE, ACCOUNT, value.as_bytes())
                 .map_err(|_| CoreError::SecureStorage),
@@ -43,6 +65,22 @@ mod native {
                 Err(_) => Err(CoreError::SecureStorage),
             },
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn background_keychain_reads_disable_interaction_and_restore_it_after_an_error() {
+        let originally_allowed = SecKeychain::user_interaction_allowed().unwrap();
+        let result = without_keychain_prompt(|| {
+            assert!(!SecKeychain::user_interaction_allowed().unwrap());
+            Err::<(), _>(CoreError::SecureStorage)
+        });
+
+        assert!(matches!(result, Err(CoreError::SecureStorage)));
+        assert_eq!(
+            SecKeychain::user_interaction_allowed().unwrap(),
+            originally_allowed
+        );
     }
 }
 

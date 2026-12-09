@@ -194,6 +194,16 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
 
     private fun perform(request: JSONObject, callback: ((JSONObject) -> Unit)? = null) {
         when (val op = request.optString("op")) {
+            "lan_status", "lan_pair", "lan_sync", "lan_forget" -> network.execute {
+                val result = callCore(request)
+                main.post {
+                    if (result.optBoolean("ok") && (op == "lan_pair" || op == "lan_sync")) {
+                        mutate(JSONObject().put("op", "snapshot")) { callback?.invoke(result) }
+                    } else {
+                        callback?.invoke(result)
+                    }
+                }
+            }
             "search", "detail", "remote_favorite_folders", "remote_favorite_items",
             "remote_favorite_tracks", "remote_watch_later", "remote_history", "remote_resolve" -> network.execute {
                 val result = callCore(request)

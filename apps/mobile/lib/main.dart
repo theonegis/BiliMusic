@@ -75,6 +75,10 @@ class BiliMusicApp extends HookWidget {
             builder: (_, _) => SettingsPage(controller),
           ),
           GoRoute(
+            path: '/lan-sync',
+            builder: (_, _) => LanSyncPage(controller.lan),
+          ),
+          GoRoute(
             path: '/bilibili-login',
             builder: (_, _) => BilibiliLoginPage(controller),
           ),
@@ -93,8 +97,13 @@ class BiliMusicApp extends HookWidget {
       [controller],
     );
     useEffect(() {
+      final lifecycle = AppLifecycleListener(
+        onStateChange: (state) =>
+            controller.lan.setForeground(state == AppLifecycleState.resumed),
+      );
       unawaited(controller.initialize());
       return () {
+        lifecycle.dispose();
         router.dispose();
         controller.dispose();
       };

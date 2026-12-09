@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:signals_flutter/signals_flutter.dart';
 
+part 'lan_sync_controller.dart';
+
 typedef Json = Map<String, Object?>;
 
 Json object(Object? value) =>
@@ -108,9 +110,10 @@ class MusicServiceException implements Exception {
 }
 
 class MusicController {
-  MusicController(this._gateway);
+  MusicController(this._gateway) : lan = LanSyncController(_gateway);
 
   final MobileGateway _gateway;
+  final LanSyncController lan;
   final snapshot = signal(MusicSnapshot(const {}));
   final status = signal('paused');
   final position = signal(0);
@@ -131,6 +134,7 @@ class MusicController {
 
   Future<void> initialize() async {
     _subscription ??= _gateway.playback.listen(_onPlayback);
+    unawaited(lan.initialize());
     loading.value = true;
     error.value = null;
     try {
@@ -249,6 +253,7 @@ class MusicController {
 
   void dispose() {
     _disposed = true;
+    lan.dispose();
     unawaited(_subscription?.cancel());
     for (final state in [
       snapshot,

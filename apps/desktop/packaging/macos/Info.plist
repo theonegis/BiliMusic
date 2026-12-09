@@ -6,6 +6,8 @@
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
     <string>BiliMusic</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>连接已配对的手机，同步喜欢、歌单和播放列表。</string>
     <key>CFBundleExecutable</key>
     <string>BiliMusic</string>
     <key>CFBundleIconFile</key>
@@ -19,9 +21,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>0.2.0</string>
     <key>CFBundleVersion</key>
-    <string>6</string>
+    <string>10</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>NSHighResolutionCapable</key>

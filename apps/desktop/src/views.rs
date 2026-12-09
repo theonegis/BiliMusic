@@ -518,35 +518,40 @@ impl Player {
         } else {
             "导入歌词"
         };
-        let mut lyrics_page =
-            column()
-                .flex_1()
-                .min_h_0()
-                .px(gutter)
-                .py(px(16.))
-                .gap(px(12.))
-                .child(
-                    row()
-                        .gap(px(10.))
-                        .child(label("lyrics-back", "返回").on_click(
+        let mut lyrics_page = column()
+            .flex_1()
+            .min_h_0()
+            .px(gutter)
+            .py(px(16.))
+            .gap(px(12.))
+            .child(
+                row()
+                    .gap(px(10.))
+                    .child(
+                        label("lyrics-back", "返回").on_click(
                             cx.listener(|player, _, _, cx| player.toggle_lyrics_view(cx)),
-                        ))
-                        .child(
-                            column()
-                                .flex_1()
-                                .min_w_0()
-                                .child(heading("歌词"))
-                                .child(muted(metadata.to_owned(), color).truncate()),
-                        )
-                        .child(
-                            label("lyrics-import", import_label)
-                                .disabled(track.is_none() || self.lyric_importing)
-                                .on_click(cx.listener(|player, _, _, cx| player.import_lyrics(cx))),
                         ),
-                )
-                .when_some(self.error.as_ref(), |view, message| {
-                    view.child(self.error_bar(message, color, cx))
-                });
+                    )
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .child(heading("歌词"))
+                            .child(muted(metadata.to_owned(), color).truncate()),
+                    )
+                    .child(
+                        label("lyrics-import", import_label)
+                            .disabled(track.is_none() || self.lyric_importing)
+                            .on_click(cx.listener(|player, _, _, cx| player.import_lyrics(cx))),
+                    )
+                    .when(
+                        matches!(self.lyrics, LyricStatus::Ready(ref lyrics) if lyrics.is_online()),
+                        |row| row.child(muted("歌词来源 · LRCLIB", color).flex_shrink_0()),
+                    ),
+            )
+            .when_some(self.error.as_ref(), |view, message| {
+                view.child(self.error_bar(message, color, cx))
+            });
 
         let panel = color.panel().flex_1().min_h_0().overflow_hidden();
         let content = match &self.lyrics {
@@ -598,16 +603,30 @@ impl Player {
             }
             state => {
                 let message = match state {
-                    LyricStatus::Loading => "正在读取歌词…",
+                    LyricStatus::Loading => "正在查找歌词…",
                     LyricStatus::Failed(message) => message,
                     _ if track.is_none() => "播放歌曲后，可以在这里查看歌词。",
+                    _ if track.is_some_and(|track| track.local_path.is_none()) => {
+                        "没有找到和这个视频匹配的歌词。你可以导入歌词文件（.lrc）。"
+                    }
                     _ => "这首歌还没有歌词。你可以导入歌词文件（.lrc）。",
                 };
                 panel
                     .items_center()
                     .justify_center()
+                    .gap(px(8.))
                     .p(px(14.))
                     .child(muted(message.to_owned(), color).text_center())
+                    .when(
+                        matches!(state, LyricStatus::Failed(_)) && track.is_some(),
+                        |panel| {
+                            panel.child(
+                                label("lyrics-retry", "重试").on_click(
+                                    cx.listener(|player, _, _, cx| player.retry_lyrics(cx)),
+                                ),
+                            )
+                        },
+                    )
             }
         };
         lyrics_page = lyrics_page.child(content);
@@ -1508,10 +1527,80 @@ impl Player {
             })
     }
 
+    fn lan_settings(&self, color: Palette, cx: &mut Context<Self>) -> Div {
+        let host = &self.lan.status.host;
+        color.panel().p(CARD_GUTTER).gap(px(12.))
+            .child(heading("局域网同步"))
+            .child(muted("电脑和手机连接同一个局域网后，可同步哔哩哔哩曲目的喜欢、歌单和播放列表。", color))
+            .when(host.running, |panel| {
+                panel.child(muted(format!("已开启 · {}", host.address.as_deref().unwrap_or_default()), color))
+                    .child(row().flex_wrap().gap(px(8.))
+                        .child(label("lan-invite", "生成配对码").disabled(self.lan.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.request_lan(json!({"op":"lan_invite"}), cx))))
+                        .when(host.pairing_code.is_some(), |actions| {
+                            actions.child(label("lan-copy", "复制配对码")
+                                .on_click(cx.listener(|this, _, _, cx| this.copy_lan_code(cx))))
+                        })
+                        .child(label("lan-stop", "关闭同步").disabled(self.lan.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.request_lan(json!({"op":"lan_stop"}), cx)))))
+                    .when(host.pairing_code.is_some(), |panel| {
+                        panel.child(muted("配对码五分钟内有效，可配对一台手机。", color))
+                    })
+            })
+            .when(!host.running, |panel| {
+                panel.when(host.addresses.len() > 1, |panel| {
+                    panel.child(muted("选择手机所在网络的地址", color))
+                        .child(row().flex_wrap().gap(px(6.)).children(
+                            host.addresses.iter().enumerate().map(|(index, address)| {
+                                let address = address.clone();
+                                label(("lan-address", index), address.clone())
+                                    .selected(self.lan.selected_address.as_ref() == Some(&address))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.lan.selected_address = Some(address.clone());
+                                        cx.notify();
+                                    }))
+                            }),
+                        ))
+                }).child(row().child(label("lan-start", "开启同步")
+                    .disabled(self.lan.busy || self.lan.selected_address.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.request_lan(json!({"op":"lan_start", "address": this.lan.selected_address}), cx);
+                    }))))
+                    .when(host.addresses.is_empty(), |panel| {
+                        panel.child(muted("连接 Wi-Fi 或有线网络后可以开启同步。", color))
+                    })
+            })
+            .when(!host.devices.is_empty(), |panel| {
+                panel.child(heading("已配对设备").text_size(px(14.)))
+                    .children(host.devices.iter().enumerate().map(|(index, device)| {
+                        let id = device.id.clone();
+                        row().gap(px(8.)).justify_between()
+                            .child(muted(device.name.clone(), color).min_w_0().truncate())
+                            .child(div().flex_shrink_0().child(label(("lan-forget", index), "解除配对")
+                                .disabled(self.lan.busy).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.request_lan(json!({"op":"lan_forget", "device_id": id}), cx);
+                                }))))
+                    }))
+            })
+            .when_some(host.last_sync, |panel, last| {
+                let elapsed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default().as_secs().saturating_sub(last);
+                let status = match elapsed {
+                    0..60 => "上次同步于刚刚".into(),
+                    60..3600 => format!("上次同步于 {} 分钟前", elapsed / 60),
+                    3600..86400 => format!("上次同步于 {} 小时前", elapsed / 3600),
+                    _ => format!("上次同步于 {} 天前", elapsed / 86400),
+                };
+                panel.child(muted(status, color))
+            })
+            .when_some(self.lan.message.as_ref(), |panel, message| panel.child(muted(message.clone(), color)))
+    }
+
     fn settings(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
         column()
             .gap(SECTION_GAP)
             .child(self.account_settings(color, cx))
+            .child(self.lan_settings(color, cx))
             .child(
                 color
                     .panel()
@@ -1597,6 +1686,7 @@ impl Player {
                         color,
                     ))
                     .child(muted("使用公开的 B 站内容或设备上的音频文件。", color))
+                    .child(muted("非 B 站官方产品，仅供个人学习和交流。", color))
                     .child(div().h(px(1.)).bg(color.divider()))
                     .child(heading("支持创作"))
                     .child(muted(
@@ -2384,7 +2474,7 @@ impl Player {
             }
             state => {
                 let message = match state {
-                    LyricStatus::Loading => "正在读取本机歌词…",
+                    LyricStatus::Loading => "正在查找歌词…",
                     LyricStatus::Failed(message) => message,
                     _ if self.snapshot.current_id.is_none() => "选择曲目后显示同步歌词",
                     _ => "当前曲目暂无同步歌词",

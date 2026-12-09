@@ -7,6 +7,7 @@ mod account_store;
 mod assets;
 mod audio;
 mod chrome;
+mod lan_sync;
 mod login;
 mod login_qr;
 mod lyrics;
@@ -31,7 +32,11 @@ use model::{Detail, PlayMode, SearchResult, ServiceError, Snapshot, Track, call}
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -79,6 +84,7 @@ enum Startup {
 
 enum Reply {
     Auth(login::Reply),
+    Lan(u64, Result<lan_sync::LanStatus, ServiceError>),
     Remote(u64, Result<remote_library::ResultData, ServiceError>),
     Lookup(u64, Lookup, Result<LookupResult, ServiceError>),
     Files(Result<Vec<Track>, String>),
@@ -112,6 +118,7 @@ enum LyricStatus {
 struct Player {
     engine: Engine,
     login: login::Login,
+    lan: lan_sync::LanSync,
     remote: remote_library::RemoteLibrary,
     mini: mini::Mini,
     lyrics: LyricStatus,
@@ -120,7 +127,7 @@ struct Player {
     lyric_scroll_line: Option<usize>,
     lyric_dir: PathBuf,
     lyric_key: Option<lyrics::TrackKey>,
-    lyric_request: u64,
+    lyric_request: Arc<AtomicU64>,
     lyric_importing: bool,
     window_poll: Option<gpui::Task<()>>,
     audio: audio::Audio,
@@ -201,6 +208,7 @@ impl Player {
         let mut player = Self {
             engine,
             login: login::Login::default(),
+            lan: lan_sync::LanSync::default(),
             remote: remote_library::RemoteLibrary::default(),
             mini: mini::Mini::default(),
             lyrics: LyricStatus::default(),
@@ -209,7 +217,7 @@ impl Player {
             lyric_scroll_line: None,
             lyric_dir: data.join("lyrics"),
             lyric_key: None,
-            lyric_request: 0,
+            lyric_request: Arc::new(AtomicU64::new(0)),
             lyric_importing: false,
             window_poll: None,
             audio,
@@ -356,18 +364,30 @@ impl Player {
         self.lyric_key = key;
         self.lyric_scroll = UniformListScrollHandle::new();
         self.lyric_scroll_line = None;
-        self.lyric_request = self.lyric_request.wrapping_add(1);
+        let request = self
+            .lyric_request
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
         self.lyrics = LyricStatus::Missing;
         let Some(track) = track else {
             return;
         };
-        let request = self.lyric_request;
         self.lyrics = LyricStatus::Loading;
+        let generation = self.lyric_request.clone();
         let tx = self.tx.clone();
         let root = self.lyric_dir.clone();
         thread::spawn(move || {
-            let _ = tx.send(Reply::LyricsLoaded(request, lyrics::find(&root, &track)));
+            let result = lyrics::find(&root, &track, || {
+                generation.load(Ordering::Relaxed) == request
+            });
+            let _ = tx.send(Reply::LyricsLoaded(request, result));
         });
+    }
+
+    fn retry_lyrics(&mut self, cx: &mut Context<Self>) {
+        self.lyric_key = None;
+        self.refresh_lyrics();
+        cx.notify();
     }
 
     fn toggle_lyrics_view(&mut self, cx: &mut Context<Self>) {
@@ -811,8 +831,10 @@ impl Player {
         if account_changed {
             cx.notify();
         }
+        self.poll_lan(cx);
         for reply in self.rx.try_iter().collect::<Vec<_>>() {
             match reply {
+                Reply::Lan(generation, result) => self.receive_lan(generation, result, cx),
                 Reply::Remote(generation, result) => {
                     self.receive_remote(generation, result, window, cx);
                 }
@@ -845,7 +867,9 @@ impl Player {
                     self.play_tracks(tracks, 0, window, cx);
                 }
                 Reply::Files(Err(error)) => self.fail(error, false, cx),
-                Reply::LyricsLoaded(id, result) if id == self.lyric_request => {
+                Reply::LyricsLoaded(id, result)
+                    if id == self.lyric_request.load(Ordering::Relaxed) =>
+                {
                     self.lyrics = match result {
                         Ok(Some(lyrics)) => LyricStatus::Ready(lyrics),
                         Ok(None) => LyricStatus::Missing,
@@ -863,7 +887,7 @@ impl Player {
                                 .is_some_and(|entry| lyrics::key(&entry.track) == key) =>
                         {
                             self.lyric_key = Some(key);
-                            self.lyric_request = self.lyric_request.wrapping_add(1);
+                            self.lyric_request.fetch_add(1, Ordering::Relaxed);
                             self.lyrics = LyricStatus::Ready(lyrics);
                             self.lyric_scroll_line = None;
                             self.error = None;

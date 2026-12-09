@@ -7,6 +7,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod online;
+
 const FILE_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -17,6 +19,7 @@ pub(super) struct Line {
 
 pub(super) struct Lyrics {
     lines: Vec<Line>,
+    online: bool,
 }
 
 pub(super) type TrackKey = (String, i64);
@@ -35,6 +38,10 @@ impl Lyrics {
     pub fn len(&self) -> usize {
         self.lines.len()
     }
+
+    pub fn is_online(&self) -> bool {
+        self.online
+    }
 }
 
 pub(super) fn key(track: &Track) -> TrackKey {
@@ -48,7 +55,7 @@ fn stored_file(root: &Path, track: &Track) -> PathBuf {
     root.join(format!("{:x}.lrc", hash.finalize()))
 }
 
-pub(super) fn find(root: &Path, track: &Track) -> Result<Option<Lyrics>, String> {
+fn find_local(root: &Path, track: &Track) -> Result<Option<Lyrics>, String> {
     let saved = stored_file(root, track);
     if let Some(text) = read_optional(&saved)? {
         return parse(&text).map(Some);
@@ -67,6 +74,41 @@ pub(super) fn find(root: &Path, track: &Track) -> Result<Option<Lyrics>, String>
     Ok(None)
 }
 
+pub(super) fn find(
+    root: &Path,
+    track: &Track,
+    is_current: impl Fn() -> bool,
+) -> Result<Option<Lyrics>, String> {
+    find_with(root, track, || online::search(track, &is_current))
+}
+
+fn find_with(
+    root: &Path,
+    track: &Track,
+    fetch: impl FnOnce() -> Result<Option<(String, Lyrics)>, String>,
+) -> Result<Option<Lyrics>, String> {
+    if let Some(lyrics) = find_local(root, track)? {
+        return Ok(Some(lyrics));
+    }
+    if track.local_path.is_some() {
+        return Ok(None);
+    }
+    let cached = stored_file(&root.join("lrclib"), track);
+    if let Ok(Some(text)) = read_optional(&cached)
+        && let Ok(mut lyrics) = parse(&text)
+    {
+        lyrics.online = true;
+        return Ok(Some(lyrics));
+    }
+    let Some((text, mut lyrics)) = fetch()? else {
+        return Ok(None);
+    };
+    // A cache write failure should not prevent displaying lyrics already found.
+    let _ = save(&cached, &text);
+    lyrics.online = true;
+    Ok(Some(lyrics))
+}
+
 pub(super) fn attach(root: &Path, track: &Track, path: &Path) -> Result<Lyrics, String> {
     if !path
         .extension()
@@ -77,9 +119,15 @@ pub(super) fn attach(root: &Path, track: &Track, path: &Path) -> Result<Lyrics, 
     }
     let text = read_optional(path)?.ok_or("找不到选中的歌词文件。")?;
     let lyrics = parse(&text)?;
+    save(&stored_file(root, track), &text)?;
+    Ok(lyrics)
+}
+
+fn save(path: &Path, text: &str) -> Result<(), String> {
     if text.len() as u64 > FILE_LIMIT {
         return Err("歌词文件转换后超过 1 MB。".into());
     }
+    let root = path.parent().ok_or("无法找到歌词文件夹。")?;
     fs::create_dir_all(root).map_err(|_| "无法创建本机歌词目录。")?;
 
     static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -97,12 +145,12 @@ pub(super) fn attach(root: &Path, track: &Track, path: &Path) -> Result<Lyrics, 
         .write_all(text.as_bytes())
         .and_then(|()| file.sync_all());
     drop(file);
-    let result = written.and_then(|()| fs::rename(&temporary, stored_file(root, track)));
+    let result = written.and_then(|()| fs::rename(&temporary, path));
     if result.is_err() {
         let _ = fs::remove_file(temporary);
         return Err("无法保存当前曲目的歌词。".into());
     }
-    Ok(lyrics)
+    Ok(())
 }
 
 fn read_optional(path: &Path) -> Result<Option<String>, String> {
@@ -124,7 +172,7 @@ fn read_optional(path: &Path) -> Result<Option<String>, String> {
     if bytes.len() as u64 > FILE_LIMIT {
         return Err("歌词文件超过 1 MB。".into());
     }
-    let encoding_error = || "请使用 UTF-8 或 UTF-16 编码的 歌词文件（.lrc）。".to_owned();
+    let encoding_error = || "请使用 UTF-8 或 UTF-16 编码的歌词文件（.lrc）。".to_owned();
     for (bom, convert) in [
         ([0xff, 0xfe], u16::from_le_bytes as fn([u8; 2]) -> u16),
         ([0xfe, 0xff], u16::from_be_bytes as fn([u8; 2]) -> u16),
@@ -194,7 +242,10 @@ fn parse(source: &str) -> Result<Lyrics, String> {
             unique.push(line);
         }
     }
-    Ok(Lyrics { lines: unique })
+    Ok(Lyrics {
+        lines: unique,
+        online: false,
+    })
 }
 
 fn timestamp(value: &str) -> Option<i64> {
@@ -225,6 +276,27 @@ fn timestamp(value: &str) -> Option<i64> {
 mod tests {
     use super::*;
 
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir()
+                .join(format!("bilimusic-lyrics-{}-{stamp}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn playback_and_backward_seeks_follow_sorted_lrc_with_global_offset() {
         let lyrics = parse("\u{feff}[00:03.200]后\n[00:01.2][00:02:20]先\n[offset:-200]\n[00:03.200]译文\n[00:04.000]").unwrap();
@@ -246,26 +318,18 @@ mod tests {
     }
     #[test]
     fn attached_copy_overrides_local_sidecar_and_is_scoped_to_each_part() {
-        struct Fixture(PathBuf);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("bilimusic-lyrics-{}-{stamp}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        let fixture = Fixture(path);
+        let fixture = Fixture::new();
         let song = fixture.0.join("song.wav");
         fs::write(song.with_extension("LRC"), "[00:00]伴随文件").unwrap();
         let mut track = Track::local(&song, 60_000).unwrap();
         let store = fixture.0.join("store");
         assert_eq!(
-            find(&store, &track).unwrap().unwrap().line(0).unwrap().text,
+            find(&store, &track, || true)
+                .unwrap()
+                .unwrap()
+                .line(0)
+                .unwrap()
+                .text,
             "伴随文件"
         );
 
@@ -282,14 +346,60 @@ mod tests {
         attach(&store, &track, &selected).unwrap();
         fs::remove_file(&selected).unwrap();
         assert_eq!(
-            find(&store, &track).unwrap().unwrap().line(0).unwrap().text,
+            find(&store, &track, || true)
+                .unwrap()
+                .unwrap()
+                .line(0)
+                .unwrap()
+                .text,
             "已关联的歌词"
         );
 
         track.cid += 1;
         assert_eq!(
-            find(&store, &track).unwrap().unwrap().line(0).unwrap().text,
+            find(&store, &track, || true)
+                .unwrap()
+                .unwrap()
+                .line(0)
+                .unwrap()
+                .text,
             "伴随文件"
         );
+    }
+
+    #[test]
+    fn online_match_is_cached_per_video_part_and_manual_lyrics_take_priority() {
+        let fixture = Fixture::new();
+        let root = fixture.0.join("lyrics");
+        let mut track = Track::local(&fixture.0.join("sample.wav"), 60_000).unwrap();
+        track.local_path = None;
+        track.bvid = "BV1GJ411x7h7".into();
+        let online = "[00:03]在线歌词";
+        let first = find_with(&root, &track, || Ok(Some((online.into(), parse(online)?))))
+            .unwrap()
+            .unwrap();
+        assert!(first.is_online());
+        assert!(
+            find_with(&root, &track, || panic!(
+                "an on-disk hit should not search online"
+            ))
+            .unwrap()
+            .unwrap()
+            .is_online()
+        );
+
+        let imported = fixture.0.join("imported.lrc");
+        fs::write(&imported, "[00:03]自选歌词").unwrap();
+        attach(&root, &track, &imported).unwrap();
+        let chosen = find_with(&root, &track, || {
+            panic!("manual lyrics should take priority")
+        })
+        .unwrap()
+        .unwrap();
+        assert!(!chosen.is_online());
+        assert_eq!(chosen.line(0).unwrap().text, "自选歌词");
+
+        track.cid += 1;
+        assert!(find_with(&root, &track, || Ok(None)).unwrap().is_none());
     }
 }

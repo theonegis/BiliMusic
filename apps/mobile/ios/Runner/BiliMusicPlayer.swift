@@ -119,6 +119,19 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   private func perform(_ request: Json, completion: ((Json) -> Void)? = nil) {
     guard initialization["ok"] as? Bool == true else { completion?(initialization); return }
     let op = request["op"] as? String ?? ""
+    if op.hasPrefix("lan_") {
+      network.async {
+        let response = core(request)
+        DispatchQueue.main.async {
+          if response["ok"] as? Bool == true && (op == "lan_pair" || op == "lan_sync") {
+            self.mutate(["op": "snapshot"]) { _ in completion?(response) }
+          } else {
+            completion?(response)
+          }
+        }
+      }
+      return
+    }
     if op.hasPrefix("remote_") || ["search", "detail", "auth_status", "auth_start", "auth_poll", "auth_cancel", "auth_logout"].contains(op) {
       let executor = op == "auth_cancel" ? store : network
       executor.async {

@@ -15,6 +15,7 @@ part 'mobile_player.dart';
 part 'mobile_sheets.dart';
 part 'mobile_account.dart';
 part 'mobile_remote_library.dart';
+part 'mobile_lan_sync.dart';
 
 class MobileShell extends StatelessWidget {
   const MobileShell({super.key, required this.controller, required this.shell});
@@ -945,6 +946,16 @@ class SettingsPage extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 22),
+                      SurfacePanel(
+                        child: _LibraryTile(
+                          icon: Icons.sync_rounded,
+                          title: '局域网同步',
+                          subtitle: '与电脑配对，同步歌单和播放列表',
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => context.push('/lan-sync'),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
                       Text('播放', style: Theme.of(context).textTheme.titleLarge),
                       const SizedBox(height: 9),
                       const SurfacePanel(
@@ -958,6 +969,13 @@ class SettingsPage extends StatelessWidget {
                       Text(
                         '关于 BiliMusic',
                         style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 9),
+                      const SurfacePanel(
+                        child: Padding(
+                          padding: EdgeInsets.all(14),
+                          child: Text('非 B 站官方产品，仅供个人学习和交流。'),
+                        ),
                       ),
                       const SizedBox(height: 9),
                       const _SupportCard(),

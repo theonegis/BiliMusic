@@ -27,6 +27,25 @@ flutter run -d <iOS-simulator-ID>
 
 真实设备运行时，在 Xcode 的 Signing & Capabilities 中设置开发团队和可用的 Bundle Identifier。开发机本地签名设置按平台保留。Rust 静态库由 Xcode 构建阶段生成。
 
+### iOS 真机自行签名安装
+
+1. 在 Mac 上安装 Xcode、Flutter 和 Rust。用 Xcode 打开「Settings → Accounts」，登录自己的 Apple 账号。保留小组件时，使用可注册 App Groups 的团队。 [Apple 真机运行说明](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
+2. 下载 [BiliMusic v0.1.0 源码](https://github.com/theonegis/BiliMusic/archive/refs/tags/v0.1.0.zip)，解压后进入项目根目录，生成 iOS 构建配置并打开工作区。
+
+   ```sh
+   cd apps/mobile
+   rustup target add aarch64-apple-ios
+   flutter pub get
+   flutter build ios --debug --config-only --no-codesign
+   open ios/Runner.xcworkspace
+   ```
+
+3. 在 Xcode 的项目设置中，给 `Runner` 和 `NowPlayingWidget` 选择同一个 Team，并勾选 **Automatically manage signing**。为 `Runner` 设置自己可用的 Bundle Identifier，例如 `com.example.bilimusic`，再将扩展设为 `com.example.bilimusic.NowPlayingWidget`。使用自己的域名或标识替换示例。
+4. 两个目标都需要同一个已注册的 App Group。将项目级 Build Settings 中 Debug、Profile 和 Release 的 `BILIMUSIC_WIDGET_APP_GROUP` 改成该组标识，并在两个目标的 Signing & Capabilities 中使用同一组。 [Apple App Groups 说明](https://developer.apple.com/documentation/xcode/configuring-app-groups)
+5. 连接 iPhone，在系统提示时信任 Mac 并启用开发者模式。在 Xcode 顶部选择 `Runner` 和对应的 iPhone，按 **Run** 构建并安装。首次安装后，按系统提示完成开发者信任。
+
+如果个人团队无法为 App Groups 配置描述文件，可以只安装播放器。在 `Runner` 的 Build Phases 中，把 `NowPlayingWidget` 从 Target Dependencies 和 Embed App Extensions 移除，再移除 `Runner` 的 App Groups 能力与对应的 Code Signing Entitlements 设置，然后重新运行。这个配置提供主应用，主屏幕小组件需要第 4 步的团队配置。
+
 ### Android
 
 在 macOS 或 Linux 上构建 Android 版。安装 SDK 和 Rust 目标后，在 `apps/mobile` 运行：

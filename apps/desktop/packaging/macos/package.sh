@@ -32,6 +32,7 @@ iconset="$scratch/BiliMusic.iconset"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$iconset"
 install -m 755 "$binary" "$bundle/Contents/MacOS/BiliMusic"
 install -m 644 "$packaging_dir/Info.plist" "$bundle/Contents/Info.plist"
+install -m 644 "$packaging_dir/../../../../LICENSE" "$bundle/Contents/Resources/LICENSE.txt"
 
 for points in 16 32 128 256 512; do
     pixels=$((points * 2))

@@ -1,0 +1,118 @@
+name: Desktop installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare toolchain and NSIS
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Build and test
+        run: |
+          cargo test --release --locked -p bilimusic-core -p bilimusic-desktop
+          cargo build --release --locked -p bilimusic-desktop
+      - name: Package and verify installer
+        shell: pwsh
+        run: |
+          $version = ((cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq 'bilimusic-desktop').version
+          $folder = New-Item -ItemType Directory -Path dist -Force
+          $installer = Join-Path $folder.FullName "bilimusic_${version}_windows_x64_setup.exe"
+          $binary = Join-Path $PWD 'target\release\bilimusic-desktop.exe'
+          $license = Join-Path $PWD 'LICENSE'
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DReleaseVersion=$version" "/DInstallerOut=$installer" "/DDesktopBinary=$binary" "/DLicenseFile=$license" 'apps\desktop\packaging\windows\setup.nsi'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $installer)) { throw 'NSIS did not create the installer' }
+          $setup = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\BiliMusic'
+          if ($setup.ExitCode -ne 0 -or -not (Test-Path "$installed\Uninstall.exe")) {
+            throw 'The silent install did not complete'
+          }
+          if ((Get-FileHash "$installed\BiliMusic.exe").Hash -ne (Get-FileHash $binary).Hash) {
+            throw 'Installed executable does not match the build'
+          }
+          if ((Get-FileHash "$installed\LICENSE.txt").Hash -ne (Get-FileHash $license).Hash) {
+            throw 'Installed license does not match the source'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare toolchain and build dependencies
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          sudo apt-get update
+          sudo apt-get install -y clang cmake pkg-config libclang-dev libfontconfig1-dev libfreetype6-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libasound2-dev rpm
+      - name: Build and test
+        run: |
+          cargo test --release --locked -p bilimusic-core -p bilimusic-desktop
+          cargo build --release --locked -p bilimusic-desktop
+      - name: Package and verify installers
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "bilimusic-desktop"))')
+          sh apps/desktop/packaging/linux/package.sh target/release/bilimusic-desktop "$version" dist
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --extract dist/*.deb "$RUNNER_TEMP/bilimusic-deb"
+          cmp target/release/bilimusic-desktop "$RUNNER_TEMP/bilimusic-deb/usr/bin/bilimusic-desktop"
+          cmp LICENSE "$RUNNER_TEMP/bilimusic-deb/usr/share/doc/bilimusic/copyright"
+          rpm -qpl dist/*.rpm > "$RUNNER_TEMP/bilimusic-rpm-files"
+          grep -Fx /usr/bin/bilimusic-desktop "$RUNNER_TEMP/bilimusic-rpm-files"
+          grep -Fx /usr/share/applications/BiliMusic.desktop "$RUNNER_TEMP/bilimusic-rpm-files"
+          grep -Fx /usr/share/licenses/bilimusic/LICENSE "$RUNNER_TEMP/bilimusic-rpm-files"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-intel:
+    name: macOS Intel
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+      - name: Build and test
+        run: |
+          cargo test --release --locked -p bilimusic-core -p bilimusic-desktop
+          cargo build --release --locked -p bilimusic-desktop
+      - name: Package and verify disk image
+        run: |
+          test "$(lipo -archs target/release/bilimusic-desktop)" = x86_64
+          version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "bilimusic-desktop"))')
+          sh apps/desktop/packaging/macos/dmg.sh target/release/bilimusic-desktop "dist/bilimusic_${version}_macos_x64.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 7

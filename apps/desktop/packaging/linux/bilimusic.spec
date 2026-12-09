@@ -1,0 +1,23 @@
+Name:           bilimusic
+Version:        %{release_version}
+Release:        1
+Summary:        Personal Bilibili audio player
+License:        PolyForm-Noncommercial-1.0.0
+URL:            https://github.com/theonegis/BiliMusic
+AutoReqProv:    yes
+%global debug_package %{nil}
+
+%description
+A native desktop audio player for personal use and learning.
+
+%install
+mkdir -p %{buildroot}
+cp -a %{staged_tree}/usr %{buildroot}/
+install -D -m 0644 %{staged_tree}/usr/share/doc/bilimusic/copyright %{buildroot}%{_licensedir}/%{name}/LICENSE
+rm -rf %{buildroot}/usr/share/doc/bilimusic
+
+%files
+%license %{_licensedir}/%{name}/LICENSE
+%{_bindir}/bilimusic-desktop
+%{_datadir}/applications/BiliMusic.desktop
+%{_datadir}/icons/hicolor/*/apps/BiliMusic.png

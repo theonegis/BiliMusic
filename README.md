@@ -14,34 +14,40 @@ BiliMusic 是一款为个人自用和学习开发的非官方哔哩哔哩音频�
 
 ## 下载与使用
 
-当前提供源代码。可在 GitHub 仓库中选择 **Code → Download ZIP**，或克隆仓库。安装包由下列方法在本机生成。
+从 [GitHub Releases](https://github.com/theonegis/BiliMusic/releases/latest) 下载适合设备的安装包。需要自行验证文件时，可以下载同一版本的 [SHA256SUMS.txt](https://github.com/theonegis/BiliMusic/releases/download/v0.1.0/SHA256SUMS.txt)。
+
+| 平台 | 下载与安装 |
+| --- | --- |
+| macOS | [Apple Silicon DMG](https://github.com/theonegis/BiliMusic/releases/download/v0.1.0/bilimusic_0.1.0_macos_aarch64.dmg) · [Intel DMG](https://github.com/theonegis/BiliMusic/releases/download/v0.1.0/bilimusic_0.1.0_macos_x64.dmg)。打开 DMG 后将 BiliMusic 拖入「应用程序」。 |
+| Windows x64 | [Windows 安装程序](https://github.com/theonegis/BiliMusic/releases/download/v0.1.0/bilimusic_0.1.0_windows_x64_setup.exe)。运行安装程序后，从开始菜单启动。 |
+| Linux x64 | [Debian / Ubuntu DEB](https://github.com/theonegis/BiliMusic/releases/download/v0.1.0/bilimusic_0.1.0_linux_amd64.deb) · [Fedora 系 RPM](https://github.com/theonegis/BiliMusic/releases/download/v0.1.0/bilimusic_0.1.0_linux_x86_64.rpm)。可分别用 `sudo apt install ./文件名.deb` 或 `sudo dnf install ./文件名.rpm` 安装。 |
+| Android | [通用 APK](https://github.com/theonegis/BiliMusic/releases/download/v0.1.0/bilimusic_0.1.0_android_universal.apk)，适用于 Android 7 及以上的 ARM64 或 x86_64 设备。下载后在手机上打开 APK，按系统提示允许当前来源安装。 |
+| iOS | [使用 Xcode 自行签名安装](apps/mobile/README.md#ios-真机自行签名安装)，需要 Mac 和 iOS 15 或更高版本的设备。 |
+
+macOS 安装包采用本地签名，Windows 安装程序未使用商业签名证书。首次启动遇到系统提示时，请先核对下载来源与校验值。macOS 可按 Apple 的说明为已验证的应用单独授权。 [Apple 支持](https://support.apple.com/zh-cn/102445)
+
+## 从源码构建
+
+可在 GitHub 仓库中选择 **Code → Download ZIP**，或克隆仓库。
 
 ```sh
 git clone https://github.com/theonegis/BiliMusic.git
 cd BiliMusic
 ```
 
-| 平台 | 安装方式 |
-| --- | --- |
-| macOS | 使用 Xcode 命令行工具和 Rust 编译，生成 `BiliMusic.app` 后双击打开，也可将它拖入「应用程序」文件夹。 |
-| Windows | 安装 Rust 的 MSVC 工具链、Visual Studio C++ 构建工具、Windows SDK，再编译并运行 `target\release\bilimusic-desktop.exe`。 |
-| Linux | 安装 Rust、Clang、pkg-config，以及 GPUI 所需的 X11/Wayland、XKB、字体、Vulkan 和 ALSA 开发库。编译后用项目脚本安装到 `~/.local`。 |
-| Android | 在 macOS 或 Linux 上按 [移动端开发说明](apps/mobile/README.md#android) 生成 APK，再安装到 Android 7 或更高版本的设备。 |
-| iOS | 使用 [移动端开发说明](apps/mobile/README.md#ios) 在 macOS 上通过 Xcode 运行模拟器，或完成开发签名后安装到 iOS 15 或更高版本的设备。 |
-
-桌面端使用 Rust 1.100 或更高版本。在仓库根目录编译：
+桌面端使用 Rust 1.100 或更高版本。Windows 需要 MSVC 与 Windows SDK，macOS 需要 Xcode 命令行工具，Linux 的开发依赖见 [桌面构建工作流](.github/workflows/desktop-installers.yml)。在仓库根目录运行以下构建命令。
 
 ```sh
 cargo build --release --locked -p bilimusic-desktop
 ```
 
-macOS 打包：
+macOS 可生成本机应用包。
 
 ```sh
 apps/desktop/packaging/macos/package.sh target/release/bilimusic-desktop target/BiliMusic.app
 ```
 
-Linux 安装到当前用户：
+Linux 可安装到当前用户的 `~/.local`。
 
 ```sh
 apps/desktop/packaging/linux/install.sh target/release/bilimusic-desktop

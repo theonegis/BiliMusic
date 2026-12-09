@@ -6,6 +6,7 @@
 mod account_store;
 mod assets;
 mod audio;
+mod audio_cache;
 mod chrome;
 mod font_picker;
 mod lan_sync;
@@ -37,7 +38,6 @@ use model::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -95,7 +95,8 @@ enum Reply {
     Lan(u64, Result<lan_sync::LanStatus, ServiceError>),
     Remote(u64, Result<remote_library::ResultData, ServiceError>),
     Lookup(u64, Lookup, Result<LookupResult, ServiceError>),
-    AudioCacheLoaded(AudioCacheList),
+    AudioCacheLoaded(u64, Result<AudioCacheList, ServiceError>),
+    AudioCacheCleared(Result<AudioCacheList, ServiceError>),
     AudioCached(AudioCacheTarget, Result<AudioCacheResult, ServiceError>),
     Files(Result<Vec<Track>, String>),
     LyricsLoaded(u64, Result<Option<lyrics::Lyrics>, String>),
@@ -168,8 +169,7 @@ struct Player {
     search_request: u64,
     search_loading: bool,
     search_error: Option<String>,
-    caching_audio: HashSet<AudioCacheTarget>,
-    cached_audio: HashSet<AudioCacheTarget>,
+    audio_cache: audio_cache::CacheLibrary,
     play_state: Playback,
     current_loaded: bool,
     recorded_play: bool,
@@ -225,15 +225,6 @@ impl Player {
                 .default_value(72.)
         });
         let (tx, rx) = mpsc::channel();
-        {
-            let engine = engine.clone();
-            let tx = tx.clone();
-            thread::spawn(move || {
-                if let Ok(list) = call(&engine, json!({"op":"audio_cache_list"})) {
-                    let _ = tx.send(Reply::AudioCacheLoaded(list));
-                }
-            });
-        }
         let mut player = Self {
             engine,
             login: login::Login::default(),
@@ -277,8 +268,7 @@ impl Player {
             search_request: 0,
             search_loading: false,
             search_error: None,
-            caching_audio: HashSet::new(),
-            cached_audio: HashSet::new(),
+            audio_cache: audio_cache::CacheLibrary::default(),
             play_state: Playback::Paused,
             current_loaded: false,
             recorded_play: false,
@@ -294,6 +284,7 @@ impl Player {
             rx,
             _subscriptions: Vec::new(),
         };
+        player.load_audio_cache(cx);
         match initial {
             Some(Startup::File(path)) => player.load_files(vec![path]),
             Some(Startup::Bilibili(input)) => {
@@ -743,37 +734,6 @@ impl Player {
         }
     }
 
-    fn cache_audio(&mut self, target: AudioCacheTarget, cx: &mut Context<Self>) {
-        if self.cached_audio.contains(&target) || !self.caching_audio.insert(target.clone()) {
-            return;
-        }
-        self.error = None;
-        let engine = self.engine.clone();
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            let mut request = json!({"op":"cache_audio","bvid":target.bvid});
-            if let Some(cid) = target.cid {
-                request["cid"] = json!(cid);
-            }
-            let result = call(&engine, request);
-            let _ = tx.send(Reply::AudioCached(target, result));
-        });
-        cx.notify();
-    }
-
-    fn remember_cached_audio(&mut self, bvid: String, cid: i64, first_segment: bool) {
-        if first_segment {
-            self.cached_audio.insert(AudioCacheTarget {
-                bvid: bvid.clone(),
-                cid: None,
-            });
-        }
-        self.cached_audio.insert(AudioCacheTarget {
-            bvid,
-            cid: Some(cid),
-        });
-    }
-
     fn start_lookup(&mut self, lookup: Lookup, cx: &mut Context<Self>) {
         self.search_request = self.search_request.wrapping_add(1);
         let id = self.search_request;
@@ -1070,25 +1030,12 @@ impl Player {
                     self.play_tracks(tracks, window, cx);
                 }
                 Reply::Files(Err(error)) => self.fail(error, false, cx),
-                Reply::AudioCacheLoaded(list) => {
-                    for entry in list.entries {
-                        self.remember_cached_audio(
-                            entry.track.bvid,
-                            entry.track.cid,
-                            entry.first_segment,
-                        );
-                    }
-                    cx.notify();
+                Reply::AudioCacheLoaded(generation, result) => {
+                    self.receive_audio_cache(generation, result, cx);
                 }
+                Reply::AudioCacheCleared(result) => self.finish_clear_audio_cache(result, cx),
                 Reply::AudioCached(target, result) => {
-                    self.caching_audio.remove(&target);
-                    match result {
-                        Ok(audio) => {
-                            self.remember_cached_audio(audio.bvid, audio.cid, audio.first_segment);
-                        }
-                        Err(error) => self.fail(error.message, false, cx),
-                    }
-                    cx.notify();
+                    self.finish_cache_audio(target, result, cx);
                 }
                 Reply::LyricsLoaded(id, result)
                     if id == self.lyric_request.load(Ordering::Relaxed) =>

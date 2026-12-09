@@ -690,6 +690,48 @@ void main() {
   );
 
   testWidgets(
+    'cached library plays an exact segment and clears only the selected segment',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 667));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final secondSegment = {...coast, 'cid': 4, 'title': '另一段缓存'};
+      final gateway = FakeGateway(snapshot: {'queue': [], 'ui_language': 'en'});
+      gateway.cacheEntries.addAll([
+        {'track': coast, 'size': 1048576, 'first_segment': true},
+        {'track': secondSegment, 'size': 1048576, 'first_segment': false},
+      ]);
+      await tester.pumpWidget(
+        BiliMusicApp(controller: MusicController(gateway)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Library'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cached'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Play 另一段缓存'));
+      await tester.pumpAndSettle();
+      expect(gateway.requests.last, {'op': 'play_now', 'track': secondSegment});
+      await tester.tap(find.byTooltip('Close now playing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear selected (0)'), findsOneWidget);
+
+      await tester.tap(find.text('海岸线'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear selected (1)'));
+      await tester.pumpAndSettle();
+      expect(gateway.requests.last, {
+        'op': 'clear_audio_cache',
+        'tracks': [
+          {'bvid': coast['bvid'], 'cid': 3},
+        ],
+      });
+      expect(find.text('海岸线'), findsNothing);
+      expect(find.byTooltip('Play 另一段缓存'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'cache management clears selected songs and confirms clearing all',
     (tester) async {
       final gateway = FakeGateway();

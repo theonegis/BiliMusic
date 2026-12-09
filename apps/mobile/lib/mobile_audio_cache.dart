@@ -88,6 +88,21 @@ class _AudioCachePageState extends State<AudioCachePage> {
     }
   }
 
+  Future<void> _play(Track track) async {
+    setState(() => _busy = true);
+    final controller = widget.controller;
+    final played = await controller.play(track);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    if (played) {
+      unawaited(context.push('/playing'));
+    } else if (controller.error.value case final message?) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(context.serviceError(message))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) => _Atmosphere(
     child: Scaffold(
@@ -139,33 +154,56 @@ class _AudioCachePageState extends State<AudioCachePage> {
                     );
                   }
                   final song = _entries[index - 1];
-                  final id = song.track.id;
-                  return CheckboxListTile(
+                  final track = song.track;
+                  final id = track.id;
+                  return Row(
                     key: ValueKey(id),
-                    controlAffinity: ListTileControlAffinity.leading,
-                    value: _selected.contains(id),
-                    title: Text(
-                      song.track.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      [
-                        song.track.artist,
-                        _cacheSize(song.size),
-                      ].where((value) => value.isNotEmpty).join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onChanged: _busy
-                        ? null
-                        : (checked) => setState(() {
-                            if (checked == true) {
-                              _selected.add(id);
-                            } else {
-                              _selected.remove(id);
-                            }
-                          }),
+                    children: [
+                      Expanded(
+                        child: CheckboxListTile(
+                          controlAffinity: ListTileControlAffinity.leading,
+                          checkboxSemanticLabel: context.tr(
+                            '选中以清理',
+                            'Select to clear',
+                          ),
+                          value: _selected.contains(id),
+                          title: Text(
+                            track.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            [
+                              track.artist,
+                              _cacheSize(song.size),
+                            ].where((value) => value.isNotEmpty).join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onChanged: _busy
+                              ? null
+                              : (checked) => setState(() {
+                                  if (checked == true) {
+                                    _selected.add(id);
+                                  } else {
+                                    _selected.remove(id);
+                                  }
+                                }),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: context.tr(
+                          '播放 ${track.title}',
+                          'Play ${track.title}',
+                        ),
+                        onPressed: _busy ? null : () => _play(track),
+                        style: IconButton.styleFrom(
+                          foregroundColor: _colors(context).primary,
+                          minimumSize: const Size.square(48),
+                        ),
+                        icon: const Icon(Icons.play_arrow_rounded),
+                      ),
+                    ],
                   );
                 },
               ),

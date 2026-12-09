@@ -11,6 +11,7 @@ use gpui::{
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonVariants},
+    checkbox::Checkbox,
     input::Input,
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     select::Select,
@@ -587,6 +588,8 @@ impl Player {
                                                                 if this.page != page {
                                                                     this.remote.reset(None);
                                                                     if page == Page::Library {
+                                                                        this.audio_cache.open =
+                                                                            false;
                                                                         this.selected_list =
                                                                             Some(LIKED_PLAYLIST_ID);
                                                                         this.library_scroll =
@@ -1361,8 +1364,10 @@ impl Player {
             bvid: input.clone(),
             cid: None,
         };
-        let (cache_icon, cache_label, cache_disabled) =
-            self.cache_audio_control(&cache_target, video.cached);
+        let (cache_icon, cache_label, cache_disabled) = self.cache_audio_control(
+            &cache_target,
+            self.audio_cache.entries.is_none() && video.cached,
+        );
         row()
             .h(px(56.))
             .gap(px(11.))
@@ -1425,11 +1430,16 @@ impl Player {
                         .gap(px(6.))
                         .child(
                             label("library-local", tr(language, "本机", "On This Device"))
-                                .selected(self.remote.source.is_none())
+                                .selected(self.remote.source.is_none() && !self.audio_cache.open)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.selected_list = Some(LIKED_PLAYLIST_ID);
                                     this.choose_remote_source(None, cx);
                                 })),
+                        )
+                        .child(
+                            label("library-cached", tr(language, "已缓存", "Cached"))
+                                .selected(self.audio_cache.open)
+                                .on_click(cx.listener(|this, _, _, cx| this.open_audio_cache(cx))),
                         )
                         .children(Source::ALL.into_iter().enumerate().map(|(index, source)| {
                             label(("library-source", index), source.title(language))
@@ -1442,9 +1452,132 @@ impl Player {
             )
             .child(match self.remote.source {
                 Some(source) => self.remote_library(source, color, cx).into_any_element(),
+                None if self.audio_cache.open => self.cached_library(color, cx).into_any_element(),
                 None => self.local_library(color, cx),
             })
             .into_any_element()
+    }
+
+    fn cached_library(&self, color: Palette, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
+        let cache = &self.audio_cache;
+        let entries = cache.entries.as_deref().unwrap_or_default();
+        let count = entries.len();
+        let selected = cache.selected.len();
+        let clear_label = if cache.clearing {
+            tr(language, "正在清理…", "Clearing…").to_owned()
+        } else {
+            tr_format!(
+                language,
+                "清理所选（{selected}）",
+                "Clear Selected ({selected})"
+            )
+        };
+        color
+            .panel()
+            .p(CARD_GUTTER)
+            .gap(px(5.))
+            .child(
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(
+                        column()
+                            .gap(px(2.))
+                            .child(heading(tr(language, "已缓存歌曲", "Cached Tracks")))
+                            .when(count > 0, |header| {
+                                header.child(muted(
+                                    tr_format!(language, "共 {count} 首", "{count} cached"),
+                                    color,
+                                ))
+                            }),
+                    )
+                    .when(count > 0, |header| {
+                        header.child(
+                            label("clear-selected-cache", clear_label)
+                                .danger()
+                                .disabled(selected == 0 || cache.clearing)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.clear_selected_audio(cx)),
+                                ),
+                        )
+                    }),
+            )
+            .when_some(cache.load_error.as_ref(), |panel, error| {
+                panel.child(
+                    row()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .py(px(8.))
+                        .child(muted(message(language, error).to_owned(), color))
+                        .child(
+                            label("retry-cache-list", tr(language, "重试", "Retry"))
+                                .on_click(cx.listener(|this, _, _, cx| this.load_audio_cache(cx))),
+                        ),
+                )
+            })
+            .when(count == 0 && cache.load_error.is_none(), |panel| {
+                let status = if cache.loading && cache.entries.is_none() {
+                    tr(language, "正在读取缓存…", "Loading cached tracks…")
+                } else {
+                    tr(language, "暂无缓存的歌曲。", "No cached tracks.")
+                };
+                panel.child(muted(status, color).py(px(16.)))
+            })
+            .children(entries.iter().map(|entry| {
+                let track = &entry.track;
+                let target = AudioCacheTarget::for_track(track);
+                let checked = cache.selected.contains(&target);
+                let bytes = entry.size as f64;
+                let size = if bytes < 1024. * 1024. {
+                    format!("{:.0} KiB", (bytes / 1024.).ceil())
+                } else {
+                    format!("{:.1} MiB", bytes / (1024. * 1024.))
+                };
+                let artist = track_artist(track, language);
+                let subtitle = if artist.is_empty() {
+                    size
+                } else {
+                    format!("{artist} · {size}")
+                };
+                let play_track = track.clone();
+                row()
+                    .id(SharedString::from(format!(
+                        "cached-{}-{}",
+                        track.bvid, track.cid
+                    )))
+                    .min_h(px(52.))
+                    .gap(px(9.))
+                    .px(px(6.))
+                    .border_b_1()
+                    .border_color(color.divider())
+                    .child(
+                        Checkbox::new("select-cached-track")
+                            .flex_shrink_0()
+                            .checked(checked)
+                            .disabled(cache.clearing)
+                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                if *checked {
+                                    this.audio_cache.selected.insert(target.clone());
+                                } else {
+                                    this.audio_cache.selected.remove(&target);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(track_labels(&track.title, &subtitle, color))
+                    .child(timestamp(track.duration_ms, color))
+                    .child(
+                        label("play-cached-track", tr(language, "播放", "Play"))
+                            .icon(ico("bili/play.svg"))
+                            .flex_shrink_0()
+                            .disabled(cache.clearing && checked)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.play_track(&play_track, window, cx);
+                            })),
+                    )
+            }))
     }
 
     fn remote_library(&self, source: Source, color: Palette, cx: &mut Context<Self>) -> Div {
@@ -2633,9 +2766,9 @@ impl Player {
         already_cached: bool,
     ) -> (&'static str, &'static str, bool) {
         let language = self.snapshot.ui_language;
-        if already_cached || self.cached_audio.contains(target) {
+        if already_cached || self.audio_cache.cached.contains(target) {
             ("icons/check.svg", tr(language, "已缓存", "Cached"), true)
-        } else if self.caching_audio.contains(target) {
+        } else if self.audio_cache.downloading.contains(target) {
             (
                 "icons/loader-circle.svg",
                 tr(language, "正在缓存", "Caching"),
@@ -2645,7 +2778,7 @@ impl Player {
             (
                 "bili/download.svg",
                 tr(language, "缓存歌曲", "Cache Track"),
-                false,
+                self.audio_cache.clearing,
             )
         }
     }
@@ -2697,6 +2830,8 @@ impl Player {
             tr(language, "自动音质", "Auto Quality")
         } else if current.is_some_and(|track| track.local_path.is_some()) {
             tr(language, "本地文件", "Local File")
+        } else if self.quality == "已缓存" {
+            tr(language, "已缓存", "Cached")
         } else {
             &self.quality
         };
@@ -3271,10 +3406,7 @@ fn cache_track_menu_item(
     if track.local_path.is_some() {
         return None;
     }
-    let target = AudioCacheTarget {
-        bvid: track.bvid.clone(),
-        cid: Some(track.cid),
-    };
+    let target = AudioCacheTarget::for_track(track);
     let (icon, label, disabled) = player
         .upgrade()?
         .read(cx)

@@ -156,6 +156,15 @@ pub(crate) struct AudioCacheTarget {
     pub cid: Option<i64>,
 }
 
+impl AudioCacheTarget {
+    pub(crate) fn for_track(track: &Track) -> Self {
+        Self {
+            bvid: track.bvid.clone(),
+            cid: Some(track.cid),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct AudioCacheList {
     pub entries: Vec<AudioCacheEntry>,
@@ -165,6 +174,7 @@ pub(crate) struct AudioCacheList {
 pub(crate) struct AudioCacheEntry {
     pub track: Track,
     pub first_segment: bool,
+    pub size: u64,
 }
 
 #[derive(Debug, Deserialize)]

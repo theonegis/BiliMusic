@@ -106,6 +106,7 @@ impl RemoteLibrary {
 
 impl Player {
     pub(crate) fn choose_remote_source(&mut self, source: Option<Source>, cx: &mut Context<Self>) {
+        self.audio_cache.open = false;
         self.remote.reset(source);
         self.library_scroll = ScrollHandle::new();
         self.load_remote(false, cx);

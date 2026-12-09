@@ -752,8 +752,16 @@ class LibraryPage extends StatelessWidget {
                 onTap: () => showPlaylist(context, controller, liked.id),
               ),
             ),
-            const SizedBox(height: 21),
+            const SizedBox(height: 10),
           ],
+          SurfacePanel(
+            child: _LibraryTile(
+              icon: Icons.download_done_rounded,
+              title: context.tr('已缓存', 'Cached'),
+              onTap: () => context.push('/audio-cache'),
+            ),
+          ),
+          const SizedBox(height: 21),
           Text(
             context.tr('我的歌单', 'My playlists'),
             style: Theme.of(context).textTheme.titleLarge,

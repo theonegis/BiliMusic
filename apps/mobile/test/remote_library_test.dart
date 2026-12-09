@@ -72,7 +72,8 @@ Future<void> _open(
   await tester.pumpAndSettle();
   await tester.tap(find.text('音乐库'));
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text(name));
+  await tester.scrollUntilVisible(find.text(name), 120);
+  await tester.pumpAndSettle();
   await tester.tap(find.text(name));
   await tester.pumpAndSettle();
 }

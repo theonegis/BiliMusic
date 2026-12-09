@@ -11,11 +11,11 @@ pub(crate) enum Source {
 impl Source {
     pub(crate) const ALL: [Self; 3] = [Self::Favorites, Self::WatchLater, Self::History];
 
-    pub(crate) fn title(self) -> &'static str {
+    pub(crate) fn title(self, language: UiLanguage) -> &'static str {
         match self {
-            Self::Favorites => "B 站收藏夹",
-            Self::WatchLater => "稍后再看",
-            Self::History => "B 站观看历史",
+            Self::Favorites => tr(language, "B 站收藏夹", "Bilibili Favorites"),
+            Self::WatchLater => tr(language, "稍后再看", "Watch Later"),
+            Self::History => tr(language, "B 站观看历史", "Bilibili Watch History"),
         }
     }
 }
@@ -72,6 +72,11 @@ pub(crate) enum ResultData {
     Append(WholeFolder, u64),
 }
 
+pub(crate) enum FolderNotice {
+    Empty,
+    Added { count: usize, skipped: usize },
+}
+
 #[derive(Default)]
 pub(crate) struct RemoteLibrary {
     pub source: Option<Source>,
@@ -79,7 +84,7 @@ pub(crate) struct RemoteLibrary {
     pub listing: Listing,
     pub busy: bool,
     pub error: Option<ServiceError>,
-    pub message: Option<String>,
+    pub message: Option<FolderNotice>,
     pub loaded: bool,
     page: u32,
     generation: u64,
@@ -239,7 +244,7 @@ impl Player {
             Ok(ResultData::Append(folder, revision)) => {
                 let count = folder.tracks.len();
                 if count == 0 {
-                    self.remote.message = Some("收藏夹里没有可加入播放列表的视频。".into());
+                    self.remote.message = Some(FolderNotice::Empty);
                 } else {
                     match call(
                         &self.engine,
@@ -249,10 +254,9 @@ impl Player {
                     ) {
                         Ok(snapshot) => {
                             self.snapshot = snapshot;
-                            self.remote.message = Some(if folder.skipped == 0 {
-                                format!("已加入 {count} 首")
-                            } else {
-                                format!("已加入 {count} 首，跳过 {} 项", folder.skipped)
+                            self.remote.message = Some(FolderNotice::Added {
+                                count,
+                                skipped: folder.skipped,
                             });
                         }
                         Err(error) => self.remote_error(error),

@@ -560,7 +560,9 @@ final class MusicVideoFactory: NSObject, FlutterPlatformViewFactory {
     let arguments = args as? Json ?? [:]
     return MusicVideoPlatformView(surface: MusicVideoSurface(
       frame: frame, audio: audio, bvid: arguments["bvid"] as? String ?? "",
-      cid: (arguments["cid"] as? NSNumber)?.int64Value ?? 0
+      cid: (arguments["cid"] as? NSNumber)?.int64Value ?? 0,
+      loadingLabel: arguments["loading"] as? String ?? "正在加载视频…",
+      retryLabel: arguments["retry"] as? String ?? "视频暂时无法播放，点按重试"
     ))
   }
 }
@@ -577,6 +579,8 @@ private final class MusicVideoSurface: UIView {
   private weak var audio: BiliMusicPlayer?
   private let bvid: String
   private let cid: Int64
+  private let loadingLabel: String
+  private let retryLabel: String
   private let picture = AVPlayer()
   private let message = UIButton(type: .system)
   private var loader: AudioResourceLoader?
@@ -589,10 +593,12 @@ private final class MusicVideoSurface: UIView {
 
   private var pictureLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 
-  init(frame: CGRect, audio: BiliMusicPlayer, bvid: String, cid: Int64) {
+  init(frame: CGRect, audio: BiliMusicPlayer, bvid: String, cid: Int64, loadingLabel: String, retryLabel: String) {
     self.audio = audio
     self.bvid = bvid
     self.cid = cid
+    self.loadingLabel = loadingLabel
+    self.retryLabel = retryLabel
     super.init(frame: frame)
     backgroundColor = .black
     picture.isMuted = true
@@ -630,7 +636,7 @@ private final class MusicVideoSurface: UIView {
     let request = generation
     message.isHidden = false
     message.isEnabled = false
-    message.setTitle("正在加载视频…", for: .normal)
+    message.setTitle(loadingLabel, for: .normal)
     audio?.videoStream(bvid: bvid, cid: cid) { [weak self] response in
       guard let self, self.window != nil, self.generation == request else { return }
       guard response["ok"] as? Bool == true, let stream = response["data"] as? Json,
@@ -702,6 +708,6 @@ private final class MusicVideoSurface: UIView {
     stop()
     message.isHidden = false
     message.isEnabled = true
-    message.setTitle("视频暂时无法播放，点按重试", for: .normal)
+    message.setTitle(retryLabel, for: .normal)
   }
 }

@@ -10,6 +10,7 @@ import 'package:shadcn_ui/shadcn_ui.dart' show ShadDecoration, ShadInput;
 import 'package:signals_flutter/signals_flutter.dart';
 
 import 'music_controller.dart';
+import 'ui_language.dart';
 
 part 'mobile_style.dart';
 part 'mobile_player.dart';
@@ -71,7 +72,7 @@ class MobileShell extends StatelessWidget {
                       ),
                     ),
                     _IconControl(
-                      label: '设置',
+                      label: context.tr('设置', 'Settings'),
                       onPressed: () => context.push('/settings'),
                       icon: Icons.tune_rounded,
                     ),
@@ -111,9 +112,9 @@ class MobileShell extends StatelessWidget {
                             0,
                           ),
                           leading: const _IconTile(Icons.queue_music_rounded),
-                          title: const Text('播放列表'),
+                          title: Text(context.tr('播放列表', 'Queue')),
                           trailing: _IconControl(
-                            label: '播放第一首',
+                            label: context.tr('播放第一首', 'Play the first track'),
                             icon: Icons.play_arrow_rounded,
                             selected: true,
                             onPressed: () => controller.command('play'),
@@ -152,14 +153,17 @@ class _NavigationDock extends StatelessWidget {
   final ValueChanged<int> select;
   final VoidCallback? openEmptyQueue;
 
-  static const destinations = [
-    ('首页', Icons.home_outlined, Icons.home_rounded),
-    ('搜索', Icons.search_rounded, Icons.search_rounded),
-    ('音乐库', Icons.library_music_outlined, Icons.library_music),
-  ];
-
   @override
   Widget build(BuildContext context) {
+    final destinations = [
+      (context.tr('首页', 'Home'), Icons.home_outlined, Icons.home_rounded),
+      (context.tr('搜索', 'Search'), Icons.search_rounded, Icons.search_rounded),
+      (
+        context.tr('音乐库', 'Library'),
+        Icons.library_music_outlined,
+        Icons.library_music,
+      ),
+    ];
     final colors = _colors(context);
     return Padding(
       padding: const EdgeInsets.all(4),
@@ -227,7 +231,7 @@ class _NavigationDock extends StatelessWidget {
             ),
           if (openEmptyQueue != null)
             _IconControl(
-              label: '播放列表',
+              label: context.tr('播放列表', 'Queue'),
               icon: Icons.queue_music_rounded,
               onPressed: openEmptyQueue!,
             ),
@@ -256,7 +260,7 @@ class _MiniPlayer extends StatelessWidget {
             children: [
               Expanded(
                 child: Tooltip(
-                  message: '打开正在播放',
+                  message: context.tr('打开正在播放', 'Open now playing'),
                   child: InkWell(
                     onTap: () => context.push('/playing'),
                     child: Padding(
@@ -274,7 +278,7 @@ class _MiniPlayer extends StatelessWidget {
               ),
               _PlayButton(controller, large: false),
               IconButton(
-                tooltip: '播放列表',
+                tooltip: context.tr('播放列表', 'Queue'),
                 color: colors.primary,
                 onPressed: () => showQueue(context, controller),
                 icon: const Icon(Icons.queue_music_rounded, size: 23),
@@ -321,7 +325,7 @@ class HomePage extends StatelessWidget {
       return ListView(
         padding: _pageInsets(context),
         children: [
-          _pageTitle(context, '首页'),
+          _pageTitle(context, context.tr('首页', 'Home')),
           const SizedBox(height: 14),
           SurfacePanel(
             radius: 15,
@@ -334,7 +338,7 @@ class HomePage extends StatelessWidget {
                 size: 21,
               ),
               title: Text(
-                '搜索音乐或粘贴链接',
+                context.tr('搜索音乐或粘贴链接', 'Search music or paste a link'),
                 style: TextStyle(
                   color: colors.onSurfaceVariant,
                   fontWeight: FontWeight.w600,
@@ -353,10 +357,13 @@ class HomePage extends StatelessWidget {
             const LinearProgressIndicator()
           else if (track == null)
             _HomeHero(
-              title: '开始听歌',
-              detail: '从 B 站搜索音乐，或粘贴视频链接。',
+              title: context.tr('开始听歌', 'Start listening'),
+              detail: context.tr(
+                '从 B 站搜索音乐，或粘贴视频链接。',
+                'Search Bilibili for music or paste a video link.',
+              ),
               icon: Icons.search_rounded,
-              action: '搜索音乐',
+              action: context.tr('搜索音乐', 'Search music'),
               onPressed: () => context.go('/search'),
             )
           else
@@ -370,7 +377,11 @@ class HomePage extends StatelessWidget {
               icon: playing
                   ? Icons.music_note_rounded
                   : Icons.play_arrow_rounded,
-              action: playing ? (playlist == null ? '正在播放' : '查看歌单') : '继续播放',
+              action: playing
+                  ? (playlist == null
+                        ? context.tr('正在播放', 'Now playing')
+                        : context.tr('查看歌单', 'View playlist'))
+                  : context.tr('继续播放', 'Resume playback'),
               onPressed: playing
                   ? () => playlist == null
                         ? context.push('/playing')
@@ -389,22 +400,25 @@ class HomePage extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  '最近播放',
+                  context.tr('最近播放', 'Recently played'),
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
               if (state.history.isNotEmpty)
                 TextButton(
                   onPressed: () => showHistory(context, controller),
-                  child: const Text('查看全部'),
+                  child: Text(context.tr('查看全部', 'See all')),
                 ),
             ],
           ),
           const SizedBox(height: 8),
           if (state.history.isEmpty)
-            const _EmptyCard(
+            _EmptyCard(
               icon: Icons.history_rounded,
-              message: '收听过的曲目会显示在这里。',
+              message: context.tr(
+                '收听过的曲目会显示在这里。',
+                'Tracks you listen to will appear here.',
+              ),
             )
           else
             SurfacePanel(
@@ -489,7 +503,7 @@ class _HomeHero extends StatelessWidget {
                         children: [
                           if (hasTrack) ...[
                             Text(
-                              '继续收听',
+                              context.tr('继续收听', 'Continue listening'),
                               style: TextStyle(
                                 color: colors.primary,
                                 fontSize: 13,
@@ -609,7 +623,7 @@ class SearchPage extends HookWidget {
         return ListView(
           padding: _pageInsets(context),
           children: [
-            _pageTitle(context, '搜索'),
+            _pageTitle(context, context.tr('搜索', 'Search')),
             const SizedBox(height: 14),
             SurfacePanel(
               radius: 15,
@@ -620,8 +634,8 @@ class SearchPage extends HookWidget {
                 decoration: ShadDecoration.none,
                 cursorColor: colors.primary,
                 padding: const EdgeInsets.fromLTRB(14, 0, 3, 0),
-                placeholder: const Text(
-                  '搜索音乐或粘贴链接',
+                placeholder: Text(
+                  context.tr('搜索音乐或粘贴链接', 'Search music or paste a link'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -640,7 +654,7 @@ class SearchPage extends HookWidget {
                 textInputAction: TextInputAction.search,
                 onSubmitted: submit,
                 trailing: IconButton(
-                  tooltip: '提交搜索',
+                  tooltip: context.tr('提交搜索', 'Submit search'),
                   color: colors.primary,
                   onPressed: () => submit(field.text),
                   icon: const Icon(Icons.arrow_forward_rounded, size: 20),
@@ -659,8 +673,11 @@ class SearchPage extends HookWidget {
               _EmptyCard(
                 icon: Icons.travel_explore_rounded,
                 message: controller.query.value.isEmpty
-                    ? '输入关键词、视频链接或 视频编号（BV 号）。'
-                    : '没有找到符合条件的内容。',
+                    ? context.tr(
+                        '输入关键词、视频链接或 视频编号（BV 号）。',
+                        'Enter a keyword, video link, or Bilibili video ID.',
+                      )
+                    : context.tr('没有找到符合条件的内容。', 'No results found.'),
               ),
             if (results.isNotEmpty)
               SurfacePanel(
@@ -685,7 +702,7 @@ class SearchPage extends HookWidget {
               TextButton(
                 onPressed: () =>
                     controller.search(controller.query.value, append: true),
-                child: const Text('加载更多'),
+                child: Text(context.tr('加载更多', 'Load more')),
               ),
           ],
         );
@@ -710,9 +727,11 @@ class LibraryPage extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: _pageTitle(context, '音乐库')),
+              Expanded(
+                child: _pageTitle(context, context.tr('音乐库', 'Library')),
+              ),
               _IconControl(
-                label: '新建歌单',
+                label: context.tr('新建歌单', 'New playlist'),
                 onPressed: () => _editPlaylist(context, controller),
                 icon: Icons.add_rounded,
               ),
@@ -725,19 +744,22 @@ class LibraryPage extends StatelessWidget {
               gradient: _featureGradient(context),
               child: _LibraryTile(
                 icon: Icons.favorite_border_rounded,
-                title: '喜欢',
-                subtitle: '${liked.tracks.length} 首曲目',
+                title: context.tr('喜欢', 'Favorites'),
+                subtitle: context.trackCount(liked.tracks.length),
                 onTap: () => showPlaylist(context, controller, liked.id),
               ),
             ),
             const SizedBox(height: 21),
           ],
-          Text('我的歌单', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            context.tr('我的歌单', 'My playlists'),
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 8),
           if (lists.isEmpty)
-            const _EmptyCard(
+            _EmptyCard(
               icon: Icons.library_music_outlined,
-              message: '还没有自建歌单。',
+              message: context.tr('还没有自建歌单。', 'You have no playlists yet.'),
             )
           else
             SurfacePanel(
@@ -748,7 +770,7 @@ class LibraryPage extends StatelessWidget {
                     _LibraryTile(
                       icon: Icons.library_music_outlined,
                       title: list.name,
-                      subtitle: '${list.tracks.length} 首曲目',
+                      subtitle: context.trackCount(list.tracks.length),
                       onTap: () => showPlaylist(context, controller, list.id),
                     ),
                   ],
@@ -759,13 +781,16 @@ class LibraryPage extends StatelessWidget {
           SurfacePanel(
             child: _LibraryTile(
               icon: Icons.history_rounded,
-              title: '播放历史',
-              subtitle: '${state.history.length} 首曲目',
+              title: context.tr('播放历史', 'Listening history'),
+              subtitle: context.trackCount(state.history.length),
               onTap: () => showHistory(context, controller),
             ),
           ),
           const SizedBox(height: 21),
-          Text('哔哩哔哩', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            context.tr('哔哩哔哩', 'Bilibili'),
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 8),
           SurfacePanel(
             child: Column(
@@ -775,7 +800,7 @@ class LibraryPage extends StatelessWidget {
                   if (index > 0) const _TrackDivider(),
                   _LibraryTile(
                     icon: source.icon,
-                    title: source.title,
+                    title: source.title(context),
                     onTap: () =>
                         context.push('/bilibili-library/${source.name}'),
                   ),
@@ -892,29 +917,77 @@ class SettingsPage extends StatelessWidget {
       body: SafeArea(
         child: Column(
           children: [
-            const _ModalHeader(title: '设置', label: '返回'),
+            _ModalHeader(
+              title: context.tr('设置', 'Settings'),
+              label: context.tr('返回', 'Back'),
+            ),
             Expanded(
               child: SignalBuilder(
                 builder: (context) {
                   final snapshot = controller.snapshot.value;
                   final theme = snapshot.theme;
                   final accent = ThemeAccent.fromName(snapshot.themeAccent);
-                  const options = [
-                    ('system', '跟随系统', Icons.settings_suggest_outlined),
-                    ('light', '浅色', Icons.light_mode_outlined),
-                    ('dark', '深色', Icons.dark_mode_outlined),
+                  final options = [
+                    (
+                      'system',
+                      context.tr('跟随系统', 'System'),
+                      Icons.settings_suggest_outlined,
+                    ),
+                    (
+                      'light',
+                      context.tr('浅色', 'Light'),
+                      Icons.light_mode_outlined,
+                    ),
+                    (
+                      'dark',
+                      context.tr('深色', 'Dark'),
+                      Icons.dark_mode_outlined,
+                    ),
                   ];
                   return ListView(
                     padding: _pageInsets(context, top: 13),
                     children: [
                       Text(
-                        '哔哩哔哩账号',
+                        context.tr('哔哩哔哩账号', 'Bilibili account'),
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 9),
                       _AccountSettings(controller),
                       const SizedBox(height: 22),
-                      Text('外观', style: Theme.of(context).textTheme.titleLarge),
+                      Text(
+                        context.tr('界面语言', 'Interface language'),
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 9),
+                      SurfacePanel(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              for (final language in UiLanguage.values)
+                                ChoiceChip(
+                                  label: Text(language.label),
+                                  selected: snapshot.uiLanguage == language,
+                                  onSelected: (selected) {
+                                    if (!selected) return;
+                                    unawaited(
+                                      controller.command('set_ui_language', {
+                                        'language': language.id,
+                                      }),
+                                    );
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      Text(
+                        context.tr('外观', 'Appearance'),
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
                       const SizedBox(height: 9),
                       SurfacePanel(
                         child: Column(
@@ -937,90 +1010,66 @@ class SettingsPage extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 13),
-                      Text(
-                        '主题色',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      SurfacePanel(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              for (final option in ThemeAccent.values)
-                                ChoiceChip(
-                                  label: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: option.color,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const SizedBox.square(
-                                          dimension: 12,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(option.label),
-                                    ],
-                                  ),
-                                  selected: option == accent,
-                                  showCheckmark: false,
-                                  onSelected: (selected) {
-                                    if (selected) {
-                                      unawaited(
-                                        controller.command('set_theme_accent', {
-                                          'accent': option.name,
-                                        }),
-                                      );
-                                    }
-                                  },
-                                ),
-                            ],
-                          ),
+                      _ThemeAccentPicker(
+                        selected: accent,
+                        onSelect: (option) => unawaited(
+                          controller.command('set_theme_accent', {
+                            'accent': option.name,
+                          }),
                         ),
                       ),
                       const SizedBox(height: 22),
                       SurfacePanel(
                         child: _LibraryTile(
                           icon: Icons.sync_rounded,
-                          title: '局域网同步',
-                          subtitle: '与电脑配对，同步歌单和播放列表',
+                          title: context.tr('局域网同步', 'LAN sync'),
+                          subtitle: context.tr(
+                            '与电脑配对，同步歌单和播放列表',
+                            'Pair with a computer to sync playlists and the queue',
+                          ),
                           trailing: const Icon(Icons.chevron_right_rounded),
                           onTap: () => context.push('/lan-sync'),
                         ),
                       ),
                       const SizedBox(height: 22),
-                      Text('播放', style: Theme.of(context).textTheme.titleLarge),
+                      Text(
+                        context.tr('播放', 'Playback'),
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
                       const SizedBox(height: 9),
                       SurfacePanel(
                         child: _LibraryTile(
                           icon: Icons.download_rounded,
-                          title: '缓存管理',
+                          title: context.tr('缓存管理', 'Audio cache'),
                           onTap: () => context.push('/audio-cache'),
                         ),
                       ),
                       const SizedBox(height: 8),
-                      const SurfacePanel(
+                      SurfacePanel(
                         child: _LibraryTile(
                           icon: Icons.graphic_eq_rounded,
-                          title: '自动音质',
-                          subtitle: '根据账号权限和设备自动选择音质',
+                          title: context.tr('自动音质', 'Automatic audio quality'),
+                          subtitle: context.tr(
+                            '根据账号权限和设备自动选择音质',
+                            'Choose audio quality based on your account and device',
+                          ),
                         ),
                       ),
                       const SizedBox(height: 22),
                       Text(
-                        '关于 BiliMusic',
+                        context.tr('关于 BiliMusic', 'About BiliMusic'),
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 9),
-                      const SurfacePanel(
+                      SurfacePanel(
                         child: Padding(
                           padding: EdgeInsets.all(14),
-                          child: Text('非 B 站官方产品，仅供个人学习和交流。'),
+                          child: Text(
+                            context.tr(
+                              '非 B 站官方产品，仅供个人学习和交流。',
+                              'An unofficial Bilibili app for personal learning and discussion.',
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 9),
@@ -1041,6 +1090,119 @@ class SettingsPage extends StatelessWidget {
   );
 }
 
+class _ThemeAccentPicker extends StatelessWidget {
+  const _ThemeAccentPicker({required this.selected, required this.onSelect});
+
+  final ThemeAccent selected;
+  final ValueChanged<ThemeAccent> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              context.tr('界面主题', 'Interface theme'),
+              style: theme.textTheme.titleMedium,
+            ),
+            Text(
+              selected.label(context),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SurfacePanel(
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              children: [
+                for (final option in ThemeAccent.values)
+                  Semantics(
+                    button: true,
+                    selected: option == selected,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        if (option != selected) onSelect(option);
+                      },
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 68),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 5,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: option == selected
+                                        ? colors.primary
+                                        : Colors.transparent,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(3),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: option.color,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: SizedBox.square(
+                                      dimension: 36,
+                                      child: option == selected
+                                          ? Icon(
+                                              Icons.check_rounded,
+                                              size: 20,
+                                              color:
+                                                  ThemeData.estimateBrightnessForColor(
+                                                        option.color,
+                                                      ) ==
+                                                      Brightness.dark
+                                                  ? Colors.white
+                                                  : Colors.black,
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                option.label(context),
+                                style: theme.textTheme.labelMedium,
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _SupportCard extends StatelessWidget {
   const _SupportCard();
 
@@ -1051,9 +1213,17 @@ class _SupportCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('支持创作', style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            context.tr('支持创作', 'Support development'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: 6),
-          const Text('如果 BiliMusic 对你有帮助，欢迎使用微信或支付宝扫码赞赏，支持后续开发。'),
+          Text(
+            context.tr(
+              '如果 BiliMusic 对你有帮助，欢迎使用微信或支付宝扫码赞赏，支持后续开发。',
+              'If BiliMusic is useful to you, scan a WeChat or Alipay code to support its development.',
+            ),
+          ),
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -1069,9 +1239,12 @@ class _SupportCard extends StatelessWidget {
                   spacing: gap,
                   runSpacing: gap,
                   children: [
-                    for (final (label, asset) in const [
-                      ('微信', 'assets/support/wechat.jpg'),
-                      ('支付宝', 'assets/support/alipay.jpg'),
+                    for (final (label, asset) in [
+                      (context.tr('微信', 'WeChat'), 'assets/support/wechat.jpg'),
+                      (
+                        context.tr('支付宝', 'Alipay'),
+                        'assets/support/alipay.jpg',
+                      ),
                     ])
                       SizedBox(
                         width: width,
@@ -1082,7 +1255,10 @@ class _SupportCard extends StatelessWidget {
                               width: width,
                               height: width * 1.38,
                               fit: BoxFit.contain,
-                              semanticLabel: '$label赞赏二维码',
+                              semanticLabel: context.tr(
+                                '$label赞赏二维码',
+                                '$label donation QR code',
+                              ),
                             ),
                             const SizedBox(height: 6),
                             Text(label, textAlign: TextAlign.center),
@@ -1163,7 +1339,7 @@ class TrackRow extends StatelessWidget {
               ),
             if (onMore != null)
               IconButton(
-                tooltip: '曲目操作',
+                tooltip: context.tr('曲目操作', 'Track actions'),
                 icon: const Icon(Icons.more_horiz_rounded),
                 onPressed: onMore,
               ),
@@ -1186,7 +1362,11 @@ class _CacheAudioButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IconButton(
-    tooltip: cached ? '已缓存' : (caching ? '正在缓存' : '缓存歌曲'),
+    tooltip: cached
+        ? context.tr('已缓存', 'Cached')
+        : (caching
+              ? context.tr('正在缓存', 'Caching')
+              : context.tr('缓存歌曲', 'Cache track')),
     onPressed: cached || caching ? null : onPressed,
     icon: caching
         ? const SizedBox.square(
@@ -1234,10 +1414,13 @@ class _ErrorPanel extends StatelessWidget {
   Widget build(BuildContext context) => SurfacePanel(
     child: ListTile(
       leading: Icon(Icons.info_outline, color: _colors(context).error),
-      title: Text(message),
+      title: Text(context.serviceError(message)),
       trailing: retry == null
           ? null
-          : TextButton(onPressed: retry, child: const Text('重试')),
+          : TextButton(
+              onPressed: retry,
+              child: Text(context.tr('重试', 'Retry')),
+            ),
     ),
   );
 }

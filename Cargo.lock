@@ -576,6 +576,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "windows-sys 0.61.2",
+ "zed-font-kit",
 ]
 
 [[package]]

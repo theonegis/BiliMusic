@@ -7,16 +7,19 @@ mod account_store;
 mod assets;
 mod audio;
 mod chrome;
+mod font_picker;
 mod lan_sync;
 mod login;
 mod login_qr;
 mod mini;
 mod model;
 mod remote_library;
+mod ui_text;
 mod video;
 mod views;
 
-use bilimusic_core::{Engine, ThemeAccent, lyrics};
+use bilimusic_core::{Engine, ThemeAccent, UiLanguage, lyrics};
+use font_picker::{FontPicker, InstalledFonts, SYSTEM_FONT};
 use gpui::{
     App, Application, Context, Entity, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
     PromptLevel, Render, ScrollHandle, ScrollStrategy, Subscription, TitlebarOptions,
@@ -43,6 +46,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use ui_text::tr;
 
 actions!(
     bilimusic,
@@ -140,8 +144,10 @@ struct Player {
     snapshot: Snapshot,
     search_input: Entity<InputState>,
     name_input: Entity<InputState>,
+    font_picker: Option<FontPicker>,
     seek_slider: Entity<SliderState>,
     volume_slider: Entity<SliderState>,
+    volume_hint_until: Option<Instant>,
     page: Page,
     home_scroll: ScrollHandle,
     library_scroll: ScrollHandle,
@@ -194,9 +200,13 @@ impl Player {
         let duration = snapshot
             .current()
             .map_or(0, |entry| entry.track.duration_ms);
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜索音乐或粘贴链接"));
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("歌单名称"));
+        let language = snapshot.ui_language;
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(ui_text::search_placeholder(language))
+        });
+        let name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(ui_text::playlist_placeholder(language))
+        });
         let audio = audio::Audio::new(engine.clone());
         let seek_slider = cx.new(|_| {
             SliderState::new()
@@ -234,8 +244,10 @@ impl Player {
             snapshot,
             search_input,
             name_input,
+            font_picker: None,
             seek_slider,
             volume_slider,
+            volume_hint_until: None,
             page: Page::Home,
             home_scroll: ScrollHandle::new(),
             library_scroll: ScrollHandle::new(),
@@ -283,8 +295,12 @@ impl Player {
 
     fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         sync_theme(&self.snapshot, window, cx);
+        let language = self.snapshot.ui_language;
+        sync_locale(language, cx);
+        self.font_picker = None;
         if !self.mini.active() {
             chrome::configure(window);
+            self.font_picker = Some(FontPicker::new(&self.snapshot, window, cx));
         }
         if self.window_poll.is_some() && !self.mini.active() {
             let search = self.search_input.read(cx).value();
@@ -292,12 +308,14 @@ impl Player {
             // The component attaches focus, IME and context-menu observers to
             // its original window. Rebind the inputs while keeping their drafts.
             self.search_input = cx.new(|cx| {
-                let mut input = InputState::new(window, cx).placeholder("搜索音乐或粘贴链接");
+                let mut input =
+                    InputState::new(window, cx).placeholder(ui_text::search_placeholder(language));
                 input.set_value(search, window, cx);
                 input
             });
             self.name_input = cx.new(|cx| {
-                let mut input = InputState::new(window, cx).placeholder("歌单名称");
+                let mut input = InputState::new(window, cx)
+                    .placeholder(ui_text::playlist_placeholder(language));
                 input.set_value(name, window, cx);
                 input
             });
@@ -340,9 +358,11 @@ impl Player {
                     this.seek(value.start(), cx);
                 },
             ),
-            cx.subscribe(&self.volume_slider, |this, _, event: &SliderEvent, _| {
+            cx.subscribe(&self.volume_slider, |this, _, event: &SliderEvent, cx| {
                 let SliderEvent::Change(value) = event;
                 this.audio.volume(value.start() / 100.);
+                this.volume_hint_until = Some(Instant::now() + Duration::from_millis(1200));
+                cx.notify();
             }),
         ];
         #[cfg(target_os = "macos")]
@@ -474,7 +494,14 @@ impl Player {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("选择这首歌的歌词文件（.lrc）".into()),
+            prompt: Some(
+                tr(
+                    self.snapshot.ui_language,
+                    "选择这首歌的歌词文件（.lrc）",
+                    "Choose an .lrc file for this track",
+                )
+                .into(),
+            ),
         });
         let root = self.lyric_dir.clone();
         let replies = self.tx.clone();
@@ -773,7 +800,14 @@ impl Player {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("打开本地音频文件".into()),
+            prompt: Some(
+                tr(
+                    self.snapshot.ui_language,
+                    "打开本地音频文件",
+                    "Open a local audio file",
+                )
+                .into(),
+            ),
         });
         cx.spawn(async move |view, cx| match result.await {
             Ok(Ok(Some(paths))) => {
@@ -859,11 +893,19 @@ impl Player {
     }
 
     fn confirm_delete_list(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let language = self.snapshot.ui_language;
         let selection = window.prompt(
             PromptLevel::Warning,
-            "删除歌单",
-            Some("确定要删除这个本机歌单吗？"),
-            &["取消", "删除"],
+            tr(language, "删除歌单", "Delete Playlist"),
+            Some(tr(
+                language,
+                "确定要删除这个本机歌单吗？",
+                "Delete this local playlist?",
+            )),
+            &[
+                tr(language, "取消", "Cancel"),
+                tr(language, "删除", "Delete"),
+            ],
             cx,
         );
         cx.spawn(async move |view, cx| {
@@ -903,7 +945,53 @@ impl Player {
         }
     }
 
+    fn change_ui_language(
+        &mut self,
+        language: UiLanguage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if language == self.snapshot.ui_language
+            || !self.command(json!({"op":"set_ui_language","language":language}), cx)
+        {
+            return;
+        }
+        sync_locale(language, cx);
+        self.search_input.update(cx, |input, cx| {
+            input.set_placeholder(ui_text::search_placeholder(language), window, cx);
+        });
+        self.name_input.update(cx, |input, cx| {
+            input.set_placeholder(ui_text::playlist_placeholder(language), window, cx);
+        });
+        self.font_picker = Some(FontPicker::new(&self.snapshot, window, cx));
+        window.refresh();
+    }
+
+    fn change_ui_font(
+        &mut self,
+        family: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.snapshot.ui_font != family
+            && self.command(json!({"op":"set_ui_font","family":family}), cx)
+        {
+            sync_theme(&self.snapshot, window, cx);
+        }
+        let picker = FontPicker::new(&self.snapshot, window, cx);
+        picker.state.update(cx, |state, cx| state.focus(window, cx));
+        self.font_picker = Some(picker);
+        cx.notify();
+    }
+
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .volume_hint_until
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            self.volume_hint_until = None;
+            cx.notify();
+        }
         if self.page != Page::Library && self.remote.source.is_some() {
             self.remote.reset(None);
         }
@@ -1092,6 +1180,47 @@ fn sync_theme(snapshot: &Snapshot, window: &mut Window, cx: &mut App) {
     };
     Theme::change(mode, Some(window), cx);
     views::apply_component_theme(mode == ThemeMode::Dark, snapshot.theme_accent, cx);
+    let font = cx
+        .global::<InstalledFonts>()
+        .available(snapshot.ui_font.as_deref())
+        .unwrap_or(SYSTEM_FONT)
+        .to_owned();
+    Theme::global_mut(cx).font_family = font.into();
+    window.refresh();
+}
+
+fn sync_locale(language: UiLanguage, cx: &App) {
+    gpui_component::set_locale(tr(language, "zh-CN", "en"));
+    cx.set_menus(vec![
+        Menu {
+            name: "BiliMusic".into(),
+            items: vec![MenuItem::action(
+                tr(language, "退出 BiliMusic", "Quit BiliMusic"),
+                Quit,
+            )],
+        },
+        Menu {
+            name: tr(language, "文件", "File").into(),
+            items: vec![
+                MenuItem::action(tr(language, "打开本地音频…", "Open Local Audio…"), OpenFile),
+                MenuItem::action(
+                    tr(
+                        language,
+                        "为这首歌导入歌词…",
+                        "Import Lyrics for This Track…",
+                    ),
+                    ImportLyrics,
+                ),
+            ],
+        },
+        Menu {
+            name: tr(language, "窗口", "Window").into(),
+            items: vec![MenuItem::action(
+                tr(language, "切换迷你播放器", "Toggle Mini Player"),
+                ToggleMini,
+            )],
+        },
+    ]);
 }
 
 fn normal_options(bounds: WindowBounds) -> WindowOptions {
@@ -1178,6 +1307,7 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_component::init(cx);
+        cx.set_global(InstalledFonts::discover(cx));
         let modifier = if cfg!(target_os = "macos") {
             "cmd"
         } else {
@@ -1210,23 +1340,6 @@ fn main() {
             }
         })
         .detach();
-        cx.set_menus(vec![
-            Menu {
-                name: "BiliMusic".into(),
-                items: vec![MenuItem::action("退出 BiliMusic", Quit)],
-            },
-            Menu {
-                name: "文件".into(),
-                items: vec![
-                    MenuItem::action("打开本地音频…", OpenFile),
-                    MenuItem::action("为这首歌导入歌词…", ImportLyrics),
-                ],
-            },
-            Menu {
-                name: "窗口".into(),
-                items: vec![MenuItem::action("切换迷你播放器", ToggleMini)],
-            },
-        ]);
         if let Err(error) = open_window(engine, data, initial, cx) {
             eprintln!("BiliMusic 无法打开桌面窗口。{error}");
             cx.quit();

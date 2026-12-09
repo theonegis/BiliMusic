@@ -19,12 +19,15 @@ class _PlaybackStage extends HookWidget {
         if (track.hasVideo)
           Center(
             child: SegmentedButton<_PlaybackDisplay>(
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: _PlaybackDisplay.lyrics,
-                  label: Text('歌词'),
+                  label: Text(context.tr('歌词', 'Lyrics')),
                 ),
-                ButtonSegment(value: _PlaybackDisplay.video, label: Text('视频')),
+                ButtonSegment(
+                  value: _PlaybackDisplay.video,
+                  label: Text(context.tr('视频', 'Video')),
+                ),
               ],
               showSelectedIcon: false,
               selected: {
@@ -34,10 +37,13 @@ class _PlaybackStage extends HookWidget {
             ),
           )
         else
-          Text('歌词', style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            context.tr('歌词', 'Lyrics'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
         const SizedBox(height: 12),
         if (video)
-          _MusicVideo(track, key: ValueKey(identity))
+          _MusicVideo(track, key: ValueKey((identity, UiLanguage.of(context))))
         else
           _TimedLyrics(controller, track, key: ValueKey(identity)),
       ],
@@ -52,7 +58,15 @@ class _MusicVideo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final args = {'bvid': track.bvid, 'cid': track.cid};
+    final args = {
+      'bvid': track.bvid,
+      'cid': track.cid,
+      'loading': context.tr('正在加载视频…', 'Loading video…'),
+      'retry': context.tr(
+        '视频暂时无法播放，点按重试',
+        'Video is unavailable. Tap to retry.',
+      ),
+    };
     final Widget content = switch (Theme.of(context).platform) {
       TargetPlatform.android => AndroidView(
         viewType: 'bilimusic/video',
@@ -64,7 +78,11 @@ class _MusicVideo extends StatelessWidget {
         creationParams: args,
         creationParamsCodec: const StandardMessageCodec(),
       ),
-      _ => const Center(child: Text('当前设备暂时无法显示视频')),
+      _ => Center(
+        child: Text(
+          context.tr('当前设备暂时无法显示视频', 'Video is unavailable on this device'),
+        ),
+      ),
     };
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
@@ -99,12 +117,21 @@ class _TimedLyrics extends HookWidget {
               return Center(
                 child: TextButton(
                   onPressed: () => retry.value++,
-                  child: const Text('歌词暂时无法获取，点按重试'),
+                  child: Text(
+                    context.tr(
+                      '歌词暂时无法获取，点按重试',
+                      'Lyrics are unavailable. Tap to retry.',
+                    ),
+                  ),
                 ),
               );
             }
             final lines = records(result.data?['lines'], _TimedLine.new);
-            if (lines.isEmpty) return const Center(child: Text('暂无同步歌词'));
+            if (lines.isEmpty) {
+              return Center(
+                child: Text(context.tr('暂无同步歌词', 'No synchronized lyrics')),
+              );
+            }
             return SignalBuilder(
               builder: (context) {
                 final position = controller.position.value;
@@ -198,7 +225,7 @@ class _LyricLines extends HookWidget {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              '歌词来源 · LRCLIB',
+              context.tr('歌词来源 · LRCLIB', 'Lyrics from LRCLIB'),
               style: Theme.of(context).textTheme.labelSmall,
             ),
           ),

@@ -103,8 +103,14 @@ impl AssetSource for Assets {
             "bili/shuffle.svg" => {
                 r#"<path d="M3 6h3c5 0 7 12 12 12h2m-3-3 3 3-3 3M3 18h3c2 0 3-1 4-3m4-6c1-2 2-3 4-3h2m-3-3 3 3-3 3"/>"#
             }
+            "bili/play-order.svg" => {
+                r#"<path d="M9 5h11M9 12h11M9 19h11M4 4v3M3 11h2l-2 3h2m-2 4h2l-1 1.5L5 21H3"/>"#
+            }
             "bili/repeat.svg" => {
                 r#"<path d="m17 2 3 3-3 3M4 12V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3m13-4v3a4 4 0 0 1-4 4H4"/>"#
+            }
+            "bili/repeat-one.svg" => {
+                r#"<path d="m17 2 3 3-3 3M4 12V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3m13-4v3a4 4 0 0 1-4 4H4m6-8 2-2v6"/>"#
             }
             "bili/volume.svg" => {
                 r#"<path d="M3 9h4l5-4v14l-5-4H3zm13 0a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/>"#

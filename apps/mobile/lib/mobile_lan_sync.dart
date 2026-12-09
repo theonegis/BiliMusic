@@ -12,7 +12,10 @@ class LanSyncPage extends StatelessWidget {
       body: SafeArea(
         child: Column(
           children: [
-            const _ModalHeader(title: '局域网同步', label: '返回'),
+            _ModalHeader(
+              title: context.tr('局域网同步', 'LAN sync'),
+              label: context.tr('返回', 'Back'),
+            ),
             Expanded(
               child: ListView(
                 padding: _pageInsets(context, top: 13),
@@ -34,11 +37,10 @@ class _LanSettings extends HookWidget {
   @override
   Widget build(BuildContext context) {
     final code = useTextEditingController();
-    final name = useTextEditingController(
-      text: Theme.of(context).platform == TargetPlatform.iOS
-          ? 'iPhone'
-          : 'Android 手机',
-    );
+    final defaultName = Theme.of(context).platform == TargetPlatform.iOS
+        ? 'iPhone'
+        : context.tr('Android 手机', 'Android phone');
+    final name = useTextEditingController(text: defaultName);
     final canPair = useListenableSelector(
       code,
       () => code.text.trim().isNotEmpty,
@@ -58,14 +60,23 @@ class _LanSettings extends HookWidget {
               children: [
                 if (computer != null) ...[
                   Text(
-                    '已配对 · ${computer['address']}',
+                    context.tr(
+                      '已配对 · ${computer['address']}',
+                      'Paired · ${computer['address']}',
+                    ),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 5),
                   Text(
                     stamp == null
-                        ? '打开应用后会自动同步。'
-                        : '${_lastLanSync(stamp)} · 打开应用后会自动同步',
+                        ? context.tr(
+                            '打开应用后会自动同步。',
+                            'Syncs automatically when you open the app.',
+                          )
+                        : context.tr(
+                            '${_lastLanSync(context, stamp)} · 打开应用后会自动同步',
+                            '${_lastLanSync(context, stamp)} · Syncs automatically when you open the app',
+                          ),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -74,38 +85,58 @@ class _LanSettings extends HookWidget {
                     children: [
                       FilledButton(
                         onPressed: busy ? null : lan.sync,
-                        child: Text(busy ? '同步中…' : '立即同步'),
+                        child: Text(
+                          busy
+                              ? context.tr('同步中…', 'Syncing…')
+                              : context.tr('立即同步', 'Sync now'),
+                        ),
                       ),
                       TextButton(
                         onPressed: busy
                             ? null
                             : () async {
-                                if (await _confirm(context, '解除与这台电脑的配对？')) {
+                                if (await _confirm(
+                                  context,
+                                  context.tr(
+                                    '解除与这台电脑的配对？',
+                                    'Unpair this computer?',
+                                  ),
+                                )) {
                                   await lan.forget();
                                 }
                               },
-                        child: const Text('解除配对'),
+                        child: Text(context.tr('解除配对', 'Unpair')),
                       ),
                     ],
                   ),
                 ] else if (!ready) ...[
-                  Text(busy ? '正在读取配对状态…' : '无法读取配对状态'),
+                  Text(
+                    busy
+                        ? context.tr('正在读取配对状态…', 'Checking pairing status…')
+                        : context.tr(
+                            '无法读取配对状态',
+                            'Unable to check pairing status',
+                          ),
+                  ),
                   if (!busy)
                     TextButton(
                       onPressed: lan.initialize,
-                      child: const Text('重试'),
+                      child: Text(context.tr('重试', 'Retry')),
                     ),
                 ] else ...[
-                  const Text(
-                    '在同一局域网的电脑上打开 BiliMusic 的「设置 → 局域网同步」，开启同步并生成配对码。',
+                  Text(
+                    context.tr(
+                      '在同一局域网的电脑上打开 BiliMusic 的「设置 → 局域网同步」，开启同步并生成配对码。',
+                      'On a computer on the same network, open Settings → LAN sync in BiliMusic. Enable sync and generate a pairing code.',
+                    ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: name,
                     enabled: !busy,
                     maxLength: 40,
-                    decoration: const InputDecoration(
-                      labelText: '手机名称',
+                    decoration: InputDecoration(
+                      labelText: context.tr('手机名称', 'Phone name'),
                       counterText: '',
                     ),
                   ),
@@ -116,7 +147,12 @@ class _LanSettings extends HookWidget {
                     autocorrect: false,
                     enableSuggestions: false,
                     obscureText: true,
-                    decoration: const InputDecoration(labelText: '粘贴电脑上的配对码'),
+                    decoration: InputDecoration(
+                      labelText: context.tr(
+                        '粘贴电脑上的配对码',
+                        'Paste the computer’s pairing code',
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 10),
                   FilledButton(
@@ -129,12 +165,24 @@ class _LanSettings extends HookWidget {
                               code.clear();
                             }
                           },
-                    child: Text(busy ? '正在配对…' : '配对并同步'),
+                    child: Text(
+                      busy
+                          ? context.tr('正在配对…', 'Pairing…')
+                          : context.tr('配对并同步', 'Pair and sync'),
+                    ),
                   ),
                 ],
                 if (error != null) ...[
                   const SizedBox(height: 8),
-                  Text(error, style: TextStyle(color: _colors(context).error)),
+                  Text(
+                    error is MusicServiceException
+                        ? context.serviceError(error.message)
+                        : context.tr(
+                            '暂时无法同步，请稍后重试',
+                            'Sync is unavailable. Try again later.',
+                          ),
+                    style: TextStyle(color: _colors(context).error),
+                  ),
                 ],
               ],
             ),
@@ -145,13 +193,17 @@ class _LanSettings extends HookWidget {
   }
 }
 
-String _lastLanSync(int seconds) {
+String _lastLanSync(BuildContext context, int seconds) {
   final time = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
   final now = DateTime.now();
   final hour = time.hour.toString().padLeft(2, '0');
   final minute = time.minute.toString().padLeft(2, '0');
   if (now.year == time.year && now.month == time.month && now.day == time.day) {
-    return '上次同步 $hour:$minute';
+    return context.tr('上次同步 $hour:$minute', 'Last synced at $hour:$minute');
   }
-  return '上次同步 ${time.month}月${time.day}日 $hour:$minute';
+  final date = MaterialLocalizations.of(context).formatShortDate(time);
+  return context.tr(
+    '上次同步 ${time.month}月${time.day}日 $hour:$minute',
+    'Last synced on $date at $hour:$minute',
+  );
 }

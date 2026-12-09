@@ -42,7 +42,11 @@ class _AudioCachePageState extends State<AudioCachePage> {
   }
 
   Future<void> _clearAll() async {
-    if ((await _confirm(context, '清空全部歌曲缓存？')) && mounted) {
+    if ((await _confirm(
+          context,
+          context.tr('清空全部歌曲缓存？', 'Clear the entire audio cache?'),
+        )) &&
+        mounted) {
       await _update(() => widget.controller.clearAudioCache(null));
     }
   }
@@ -54,7 +58,10 @@ class _AudioCachePageState extends State<AudioCachePage> {
       body: SafeArea(
         child: Column(
           children: [
-            const _ModalHeader(title: '缓存管理', label: '返回'),
+            _ModalHeader(
+              title: context.tr('缓存管理', 'Audio cache'),
+              label: context.tr('返回', 'Back'),
+            ),
             if (_busy) const LinearProgressIndicator(),
             Expanded(
               child: ListView.builder(
@@ -71,7 +78,12 @@ class _AudioCachePageState extends State<AudioCachePage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${_entries.length} 首 · ${_cacheSize(bytes)}'),
+                          Text(
+                            context.tr(
+                              '${_entries.length} 首 · ${_cacheSize(bytes)}',
+                              '${context.trackCount(_entries.length)} · ${_cacheSize(bytes)}',
+                            ),
+                          ),
                           if (_error case final message?)
                             _ErrorPanel(
                               message,
@@ -79,9 +91,11 @@ class _AudioCachePageState extends State<AudioCachePage> {
                                   _update(widget.controller.listAudioCache),
                             )
                           else if (!_busy && _entries.isEmpty)
-                            const Padding(
+                            Padding(
                               padding: EdgeInsets.only(top: 12),
-                              child: Text('暂无缓存的歌曲。'),
+                              child: Text(
+                                context.tr('暂无缓存的歌曲。', 'No cached tracks.'),
+                              ),
                             ),
                         ],
                       ),
@@ -133,11 +147,16 @@ class _AudioCachePageState extends State<AudioCachePage> {
                                 ..._selected,
                               }),
                             ),
-                      child: Text('清理所选（${_selected.length}）'),
+                      child: Text(
+                        context.tr(
+                          '清理所选（${_selected.length}）',
+                          'Clear selected (${_selected.length})',
+                        ),
+                      ),
                     ),
                     TextButton(
                       onPressed: _busy ? null : _clearAll,
-                      child: const Text('清空全部'),
+                      child: Text(context.tr('清空全部', 'Clear all')),
                     ),
                   ],
                 ),

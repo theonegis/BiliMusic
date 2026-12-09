@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::CoreError;
 use crate::lan_library::{LanLibrary, LanPlaylist, occurrence_keys, shared_track, track_key};
-use crate::model::{Mode, Playlist, QueueEntry, Request, Theme, ThemeAccent, Track};
+use crate::model::{Mode, Playlist, QueueEntry, Request, Theme, ThemeAccent, Track, UiLanguage};
 
 const FAVORITES_ID: i64 = 1;
 const HISTORY_LIMIT: usize = 500;
@@ -27,6 +27,10 @@ pub(crate) struct Session {
     theme: Theme,
     #[serde(default)]
     theme_accent: ThemeAccent,
+    #[serde(default)]
+    ui_language: UiLanguage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ui_font: Option<String>,
     next_id: i64,
     shuffle: Shuffle,
 }
@@ -55,6 +59,8 @@ impl Default for Session {
             private_playlist_ids: Vec::new(),
             theme: Theme::System,
             theme_accent: ThemeAccent::default(),
+            ui_language: UiLanguage::default(),
+            ui_font: None,
             next_id: 2,
             shuffle: Shuffle::default(),
         }
@@ -110,6 +116,10 @@ impl Shuffle {
 }
 
 impl Session {
+    pub(crate) fn ui_language(&self) -> UiLanguage {
+        self.ui_language
+    }
+
     pub(crate) fn apply(&mut self, request: Request) -> Result<(), CoreError> {
         match request {
             Request::PlayNow {
@@ -222,6 +232,21 @@ impl Session {
             }
             Request::SetTheme { theme } => self.theme = theme,
             Request::SetThemeAccent { accent } => self.theme_accent = accent,
+            Request::SetUiLanguage { language } => self.ui_language = language,
+            Request::SetUiFont { family } => {
+                self.ui_font = family
+                    .map(|family| {
+                        let family = family.trim();
+                        if family.is_empty()
+                            || family.len() > 256
+                            || family.chars().any(char::is_control)
+                        {
+                            return Err(CoreError::Invalid("界面字体名称无效"));
+                        }
+                        Ok(family.to_owned())
+                    })
+                    .transpose()?;
+            }
             Request::CreatePlaylist { name } => {
                 let name = playlist_name(&name)?;
                 let id = self.allocate_id();
@@ -643,7 +668,8 @@ impl Session {
             "current": self.current_entry(),
             "next_list_id": self.temporary.as_ref().and_then(|_| self.next_in_order()),
             "mode": self.mode, "history": self.history, "playlists": self.playlists,
-            "theme": self.theme, "theme_accent": self.theme_accent
+            "theme": self.theme, "theme_accent": self.theme_accent,
+            "ui_language": self.ui_language, "ui_font": self.ui_font,
         })
     }
 }

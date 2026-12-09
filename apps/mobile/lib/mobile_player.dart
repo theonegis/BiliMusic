@@ -20,7 +20,7 @@ class _PlayButton extends StatelessWidget {
         color: foreground,
       );
       final button = IconButton(
-        tooltip: active ? '暂停' : '播放',
+        tooltip: active ? context.tr('暂停', 'Pause') : context.tr('播放', 'Play'),
         style: IconButton.styleFrom(
           fixedSize: Size.square(large ? 66 : 48),
           backgroundColor: large && !highContrast
@@ -79,13 +79,13 @@ class NowPlayingPage extends StatelessWidget {
             return Column(
               children: [
                 _ModalHeader(
-                  title: '正在播放',
-                  label: '收起正在播放',
+                  title: context.tr('正在播放', 'Now playing'),
+                  label: context.tr('收起正在播放', 'Close now playing'),
                   icon: Icons.keyboard_arrow_down_rounded,
                   trailing: track == null
                       ? null
                       : _IconControl(
-                          label: '更多播放操作',
+                          label: context.tr('更多播放操作', 'More playback actions'),
                           icon: Icons.more_horiz_rounded,
                           onPressed: () =>
                               showTrackActions(context, controller, track),
@@ -96,7 +96,7 @@ class NowPlayingPage extends StatelessWidget {
                       ? Center(
                           child: TextButton(
                             onPressed: () => showQueue(context, controller),
-                            child: const Text('打开播放列表'),
+                            child: Text(context.tr('打开播放列表', 'Open queue')),
                           ),
                         )
                       : _PlayerBody(
@@ -159,7 +159,9 @@ class _PlayerBody extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             _IconControl(
-              label: favorite ? '移出喜欢' : '加入喜欢',
+              label: favorite
+                  ? context.tr('移出喜欢', 'Remove from favorites')
+                  : context.tr('加入喜欢', 'Add to favorites'),
               icon: favorite
                   ? Icons.favorite_rounded
                   : Icons.favorite_border_rounded,
@@ -216,7 +218,12 @@ class _PlayerBody extends StatelessWidget {
                         builder: (context) {
                           final quality = controller.quality.value;
                           return Text(
-                            quality.isEmpty ? '自动音质' : '自动音质 · $quality',
+                            quality.isEmpty
+                                ? context.tr('自动音质', 'Automatic audio quality')
+                                : context.tr(
+                                    '自动音质 · $quality',
+                                    'Auto quality · ${quality == '本机' ? 'Local' : quality}',
+                                  ),
                             style: TextStyle(
                               color: colors.onSurfaceVariant,
                               fontWeight: FontWeight.w600,
@@ -240,7 +247,7 @@ class _PlayerBody extends StatelessWidget {
               horizontalTitleGap: 10,
               leading: CoverArt(upcoming.cover, size: 42),
               title: Text(
-                '接下来',
+                context.tr('接下来', 'Up next'),
                 style: TextStyle(color: colors.onSurfaceVariant),
               ),
               subtitle: Text(
@@ -352,10 +359,10 @@ class _PlayerControls extends StatelessWidget {
       children: [
         _IconControl(
           label: switch (mode) {
-            'repeat_one' => '单曲循环',
-            'repeat_all' => '列表循环',
-            'shuffle' => '随机播放',
-            _ => '顺序播放',
+            'repeat_one' => context.tr('单曲循环', 'Repeat one'),
+            'repeat_all' => context.tr('列表循环', 'Repeat all'),
+            'shuffle' => context.tr('随机播放', 'Shuffle'),
+            _ => context.tr('顺序播放', 'Play in order'),
           },
           icon: switch (mode) {
             'repeat_one' => Icons.repeat_one_rounded,
@@ -367,20 +374,20 @@ class _PlayerControls extends StatelessWidget {
           onPressed: controller.cycleMode,
         ),
         IconButton(
-          tooltip: '上一首',
+          tooltip: context.tr('上一首', 'Previous track'),
           icon: const Icon(Icons.skip_previous_rounded, size: 29),
           color: _colors(context).primary,
           onPressed: () => controller.command('previous'),
         ),
         _PlayButton(controller, large: true),
         IconButton(
-          tooltip: '下一首',
+          tooltip: context.tr('下一首', 'Next track'),
           color: _colors(context).primary,
           icon: const Icon(Icons.skip_next_rounded, size: 29),
           onPressed: () => controller.command('next'),
         ),
         _IconControl(
-          label: '播放列表',
+          label: context.tr('播放列表', 'Queue'),
           icon: Icons.queue_music_rounded,
           onPressed: () => showQueue(context, controller),
         ),

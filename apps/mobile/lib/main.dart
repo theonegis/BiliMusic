@@ -12,6 +12,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'mobile_pages.dart';
 import 'music_controller.dart';
 import 'platform/mobile_gateway.dart';
+import 'ui_language.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -125,6 +126,11 @@ class BiliMusicApp extends HookWidget {
             routerConfig: router,
             debugShowCheckedModeBanner: false,
             title: 'BiliMusic',
+            locale: snapshot.uiLanguage.locale,
+            supportedLocales: UiLanguage.values.map(
+              (language) => language.locale,
+            ),
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             themeMode: mode,
             theme: musicTheme(Brightness.light, accent: accent),
             darkTheme: musicTheme(Brightness.dark, accent: accent),

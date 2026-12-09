@@ -1,14 +1,17 @@
 part of 'mobile_pages.dart';
 
 enum RemoteLibrarySource {
-  favorites('B 站收藏夹', Icons.folder_special_outlined),
-  watchLater('稍后再看', Icons.watch_later_outlined),
-  history('B 站观看历史', Icons.history_rounded);
+  favorites('B 站收藏夹', 'Bilibili favorites', Icons.folder_special_outlined),
+  watchLater('稍后再看', 'Watch later', Icons.watch_later_outlined),
+  history('B 站观看历史', 'Bilibili watch history', Icons.history_rounded);
 
-  const RemoteLibrarySource(this.title, this.icon);
+  const RemoteLibrarySource(this._chinese, this._english, this.icon);
 
-  final String title;
+  final String _chinese;
+  final String _english;
   final IconData icon;
+
+  String title(BuildContext context) => context.tr(_chinese, _english);
 }
 
 class _RemoteFolder {
@@ -48,7 +51,7 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
   bool _loaded = false;
   bool _accountNeeded = false;
   String? _error;
-  String? _message;
+  ({int added, int skipped})? _queueResult;
 
   @override
   void initState() {
@@ -65,7 +68,7 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
       _busy = true;
       _error = null;
       _accountNeeded = false;
-      _message = null;
+      _queueResult = null;
     });
     try {
       await run(generation);
@@ -170,7 +173,7 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
     final tracks = records(data['tracks'], (json) => json);
     final skipped = data['skipped'] as int? ?? 0;
     if (tracks.isEmpty) {
-      setState(() => _message = '收藏夹里没有可加入播放列表的视频。');
+      setState(() => _queueResult = (added: 0, skipped: 0));
       return;
     }
     await controller.updateRemoteQueue({
@@ -179,11 +182,7 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
       'revision': _revision,
     });
     if (_active(generation)) {
-      setState(
-        () => _message = skipped == 0
-            ? '已加入 ${tracks.length} 首'
-            : '已加入 ${tracks.length} 首，跳过 $skipped 项',
-      );
+      setState(() => _queueResult = (added: tracks.length, skipped: skipped));
     }
   });
 
@@ -217,8 +216,8 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
           child: Column(
             children: [
               _ModalHeader(
-                title: _folder?.title ?? widget.source.title,
-                label: '返回',
+                title: _folder?.title ?? widget.source.title(context),
+                label: context.tr('返回', 'Back'),
                 onBack: _folder == null ? null : () => _openFolder(null),
               ),
               Expanded(
@@ -233,7 +232,10 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
                       return _row(
                         cover: folder.cover,
                         title: folder.title,
-                        subtitle: '${folder.count} 项',
+                        subtitle: context.tr(
+                          '${folder.count} 项',
+                          '${folder.count} ${folder.count == 1 ? 'item' : 'items'}',
+                        ),
                         icon: Icons.chevron_right_rounded,
                         onTap: _busy ? null : () => _openFolder(folder),
                       );
@@ -246,7 +248,10 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
                         cover: item.cover,
                         title: item.title,
                         subtitle: position > 0
-                            ? '继续播放 · ${timeLabel(position)}'
+                            ? context.tr(
+                                '继续播放 · ${timeLabel(position)}',
+                                'Resume playback · ${timeLabel(position)}',
+                              )
                             : item.artist,
                         icon: Icons.play_arrow_rounded,
                         onTap: _busy ? null : () => unawaited(_play(item)),
@@ -274,42 +279,74 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
                 ? null
                 : _appendFolder,
             icon: const Icon(Icons.queue_music_rounded),
-            label: const Text('全部加入播放列表'),
+            label: Text(context.tr('全部加入播放列表', 'Add all to queue')),
           ),
         ),
       if (_error case final error?) ...[
         _ErrorPanel(error, retry: _loaded || _busy ? null : _load),
         if (_accountNeeded)
-          TextButton(onPressed: _signIn, child: const Text('哔哩哔哩登录')),
+          TextButton(
+            onPressed: _signIn,
+            child: Text(context.tr('哔哩哔哩登录', 'Sign in to Bilibili')),
+          ),
         const SizedBox(height: 10),
       ],
-      if (_message case final message?)
+      if (_queueResult case final result?)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: Semantics(liveRegion: true, child: Text(message)),
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              result.added == 0
+                  ? context.tr(
+                      '收藏夹里没有可加入播放列表的视频。',
+                      'There are no videos to queue in this folder.',
+                    )
+                  : result.skipped == 0
+                  ? context.tr(
+                      '已加入 ${result.added} 首',
+                      'Added ${context.trackCount(result.added)}',
+                    )
+                  : context.tr(
+                      '已加入 ${result.added} 首，跳过 ${result.skipped} 项',
+                      'Added ${context.trackCount(result.added)}, skipped ${result.skipped}',
+                    ),
+            ),
+          ),
         ),
       if (_loaded && _folders.isEmpty && _items.isEmpty && !_hasMore)
-        const _EmptyCard(
+        _EmptyCard(
           icon: Icons.library_music_outlined,
-          message: '此列表暂无可播放的视频。',
+          message: context.tr(
+            '此列表暂无可播放的视频。',
+            'There are no playable videos here.',
+          ),
         ),
-      if (_truncated) const Text('哔哩哔哩只返回了部分稍后再看条目。'),
+      if (_truncated)
+        Text(
+          context.tr(
+            '哔哩哔哩只返回了部分稍后再看条目。',
+            'Bilibili returned only part of your Watch later list.',
+          ),
+        ),
     ],
   );
 
   Widget _footer() {
     if (_busy) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.all(16),
         child: Center(
-          child: CircularProgressIndicator(semanticsLabel: '正在读取 B 站'),
+          child: CircularProgressIndicator(
+            semanticsLabel: context.tr('正在读取 B 站', 'Loading Bilibili videos'),
+          ),
         ),
       );
     }
     return _hasMore
         ? TextButton(
             onPressed: () => unawaited(_load(append: true)),
-            child: const Text('加载更多'),
+            child: Text(context.tr('加载更多', 'Load more')),
           )
         : const SizedBox.shrink();
   }

@@ -32,6 +32,8 @@ internal class MusicVideoFactory(private val audio: BiliMusicPlayer) :
         return MusicVideoView(
             context, audio, arguments?.get("bvid") as? String ?: "",
             (arguments?.get("cid") as? Number)?.toLong() ?: 0L,
+            arguments?.get("loading") as? String ?: "正在加载视频…",
+            arguments?.get("retry") as? String ?: "视频暂时无法播放，点按重试",
         )
     }
 }
@@ -42,11 +44,13 @@ private class MusicVideoView(
     private val audio: BiliMusicPlayer,
     private val bvid: String,
     private val cid: Long,
+    private val loadingLabel: String,
+    private val retryLabel: String,
 ) : PlatformView {
     private val main = Handler(Looper.getMainLooper())
     private val surface = TextureView(context)
     private val message = TextView(context).apply {
-        text = "正在加载视频…"
+        text = loadingLabel
         gravity = Gravity.CENTER
         setTextColor(Color.WHITE)
     }
@@ -81,7 +85,7 @@ private class MusicVideoView(
 
     private fun load() {
         message.isClickable = false
-        message.text = "正在加载视频…"
+        message.text = loadingLabel
         message.visibility = View.VISIBLE
         audio.videoStream(bvid, cid) { result ->
             if (disposed) return@videoStream
@@ -151,7 +155,7 @@ private class MusicVideoView(
 
     private fun fail() {
         stop()
-        message.text = "视频暂时无法播放，点按重试"
+        message.text = retryLabel
         message.isClickable = true
         message.visibility = View.VISIBLE
     }

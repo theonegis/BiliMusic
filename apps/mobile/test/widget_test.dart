@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart'
     show
         BackdropFilter,
         Brightness,
-        ChoiceChip,
         EditableText,
         ListView,
         Offset,
@@ -39,6 +38,9 @@ class FakeGateway implements MobileGateway {
     }
     if (request['op'] == 'set_theme_accent') {
       snapshot = {...snapshot, 'theme_accent': request['accent']};
+    }
+    if (request['op'] == 'set_ui_language') {
+      snapshot = {...snapshot, 'ui_language': request['language']};
     }
     if (request['op'] == 'lyrics') {
       return {
@@ -126,19 +128,19 @@ void main() {
     final initial = Theme.of(tester.element(title));
     expect(initial.brightness, Brightness.dark);
     await tester.scrollUntilVisible(
-      find.text('堇紫'),
+      find.text('紫罗兰'),
       140,
       scrollable: find.byType(Scrollable).last,
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.ancestor(of: find.text('堇紫'), matching: find.byType(ChoiceChip)),
-    );
+    expect(find.text('界面主题'), findsOneWidget);
+    await tester.tap(find.text('紫罗兰'));
     await tester.pumpAndSettle();
     expect(gateway.requests.last, {
       'op': 'set_theme_accent',
       'accent': 'violet',
     });
+    expect(find.text('紫罗兰'), findsNWidgets(2));
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     final updated = Theme.of(tester.element(find.byTooltip('设置')));
@@ -146,6 +148,56 @@ void main() {
     expect(updated.colorScheme.primary, isNot(initial.colorScheme.primary));
     expect(gateway.snapshot['theme_accent'], 'violet');
   });
+
+  testWidgets(
+    'changes the UI language immediately and preserves track titles',
+    (tester) async {
+      final gateway = FakeGateway(
+        snapshot: {
+          'queue': [
+            {'id': 7, 'track': coast},
+          ],
+          'current_id': 7,
+        },
+      );
+      await tester.pumpWidget(
+        BiliMusicApp(controller: MusicController(gateway)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('设置'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('English'));
+      await tester.tap(find.text('English'));
+      await tester.pumpAndSettle();
+      expect(gateway.requests.last, {
+        'op': 'set_ui_language',
+        'language': 'en',
+      });
+      expect(find.text('Settings'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Home'), findsWidgets);
+      expect(find.text('Library'), findsOneWidget);
+      expect(find.text('海岸线'), findsWidgets);
+      await tester.tap(find.byTooltip('Open now playing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Now playing'), findsOneWidget);
+      expect(find.text('海岸线'), findsWidgets);
+      await tester.tap(find.byTooltip('Close now playing'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('简体中文'));
+      await tester.pumpAndSettle();
+      expect(gateway.requests.last, {
+        'op': 'set_ui_language',
+        'language': 'zh_cn',
+      });
+      expect(find.text('设置'), findsOneWidget);
+    },
+  );
 
   testWidgets('restores a paused track and opens the full player', (
     tester,
@@ -384,6 +436,11 @@ void main() {
         expect(tester.takeException(), isNull);
         await tester.tap(find.byTooltip('设置'));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('跟随系统'),
+          100,
+          scrollable: find.byType(Scrollable).last,
+        );
         expect(find.text('跟随系统'), findsOneWidget);
         for (final label in ['微信', '支付宝']) {
           await tester.scrollUntilVisible(

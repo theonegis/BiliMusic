@@ -9,7 +9,7 @@ class LanSyncController {
   final computer = signal<Json?>(null);
   final ready = signal(false);
   final busy = signal(false);
-  final error = signal<String?>(null);
+  final error = signal<Object?>(null);
   Timer? _timer;
   bool _foreground = true;
   bool _revoked = false;
@@ -61,9 +61,7 @@ class LanSyncController {
             failure.code == 'lan_unpaired') {
           _revoked = true;
         }
-        error.value = failure is MusicServiceException
-            ? failure.message
-            : '暂时无法同步，请稍后重试';
+        error.value = failure;
       }
     } finally {
       if (!_disposed) {

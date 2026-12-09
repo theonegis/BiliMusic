@@ -11,7 +11,7 @@ class _AccountSettings extends StatefulWidget {
 
 class _AccountSettingsState extends State<_AccountSettings> {
   Json _account = const {};
-  String? _error;
+  Object? _error;
   bool _busy = true;
 
   @override
@@ -33,7 +33,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
       setState(() => _account = account);
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = _accountError(error));
+      setState(() => _error = error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -45,7 +45,13 @@ class _AccountSettingsState extends State<_AccountSettings> {
   }
 
   Future<void> _logOut() async {
-    if (!await _confirm(context, '退出哔哩哔哩登录？') || !mounted) return;
+    if (!await _confirm(
+          context,
+          context.tr('退出哔哩哔哩登录？', 'Sign out of Bilibili?'),
+        ) ||
+        !mounted) {
+      return;
+    }
     await _request('auth_logout');
   }
 
@@ -61,28 +67,43 @@ class _AccountSettingsState extends State<_AccountSettings> {
           if (loggedIn) ...[
             _LibraryTile(
               icon: Icons.person_rounded,
-              title: name == null || name.isEmpty ? '已登录' : name,
+              title: name == null || name.isEmpty
+                  ? context.tr('已登录', 'Signed in')
+                  : name,
               subtitle: _account['persistent'] == true
-                  ? '已登录哔哩哔哩'
-                  : '已登录 · 本次打开期间有效',
+                  ? context.tr('已登录哔哩哔哩', 'Signed in to Bilibili')
+                  : context.tr('已登录 · 本次打开期间有效', 'Signed in for this session'),
             ),
             const _TrackDivider(),
             _LibraryTile(
               icon: Icons.logout_rounded,
-              title: '退出登录',
+              title: context.tr('退出登录', 'Sign out'),
               onTap: _busy ? null : _logOut,
             ),
           ] else
             _LibraryTile(
               icon: Icons.qr_code_2_rounded,
-              title: _busy ? '正在检查登录状态' : '扫码登录',
-              subtitle: expired ? '登录已过期，请重新扫码' : '无需登录即可收听公开视频的音频',
+              title: _busy
+                  ? context.tr('正在检查登录状态', 'Checking sign-in status')
+                  : context.tr('扫码登录', 'Sign in with QR code'),
+              subtitle: expired
+                  ? context.tr(
+                      '登录已过期，请重新扫码',
+                      'Your session expired. Scan the QR code again.',
+                    )
+                  : context.tr(
+                      '无需登录即可收听公开视频的音频',
+                      'You can listen to public videos without signing in',
+                    ),
               onTap: _busy ? null : _logIn,
             ),
           if (_error case final error?)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: _ErrorPanel(error, retry: _refresh),
+              child: _ErrorPanel(
+                _accountError(context, error),
+                retry: _refresh,
+              ),
             ),
         ],
       ),
@@ -90,8 +111,17 @@ class _AccountSettingsState extends State<_AccountSettings> {
   }
 }
 
-String _accountError(Object error) =>
-    error is MusicServiceException ? error.message : '暂时无法连接账号服务，请稍后再试';
+String _accountError(BuildContext context, Object error) => switch (error) {
+  MusicServiceException(code: 'invalid_qr') => context.tr(
+    '二维码响应无效，请重新获取',
+    'Invalid QR code. Request a new one.',
+  ),
+  MusicServiceException(:final message) => context.serviceError(message),
+  _ => context.tr(
+    '暂时无法连接账号服务，请稍后再试',
+    'The account service is unavailable. Try again later.',
+  ),
+};
 
 enum _LoginPhase { loading, waiting, scanned, reconnecting, expired, failed }
 
@@ -114,7 +144,7 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
   Timer? _expiration;
   List<String> _modules = const [];
   String? _attempt;
-  String? _error;
+  Object? _error;
   DateTime? _deadline;
   var _foreground = true;
   var _leaving = false;
@@ -160,7 +190,10 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
           modules.any(
             (row) => row.length != modules.length || !_binaryRow.hasMatch(row),
           )) {
-        throw const MusicServiceException('二维码响应无效，请重新获取');
+        throw const MusicServiceException(
+          'Invalid QR code',
+          code: 'invalid_qr',
+        );
       }
       final lifetime = Duration(seconds: expiresIn);
       _deadline = DateTime.now().add(lifetime);
@@ -175,7 +208,7 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
       _stopAttempt();
       setState(() {
         _phase = _LoginPhase.failed;
-        _error = _accountError(error);
+        _error = error;
       });
     }
   }
@@ -218,7 +251,7 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
           setState(() => _phase = _LoginPhase.waiting);
           _schedulePoll();
         default:
-          throw const MusicServiceException('扫码状态暂不可用');
+          throw const MusicServiceException('Unknown QR sign-in status');
       }
     } catch (_) {
       if (!_matches(generation)) return;
@@ -297,12 +330,35 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
   @override
   Widget build(BuildContext context) {
     final (label, icon) = switch (_phase) {
-      _LoginPhase.loading => ('正在获取二维码', Icons.qr_code_2_rounded),
-      _LoginPhase.waiting => ('等待扫码', Icons.qr_code_scanner_rounded),
-      _LoginPhase.scanned => ('已扫码，请在哔哩哔哩 App 确认', Icons.smartphone_rounded),
-      _LoginPhase.reconnecting => ('连接中断，正在重试', Icons.sync_rounded),
-      _LoginPhase.expired => ('二维码已过期', Icons.timer_off_outlined),
-      _LoginPhase.failed => (_error ?? '无法获取二维码', Icons.error_outline_rounded),
+      _LoginPhase.loading => (
+        context.tr('正在获取二维码', 'Getting QR code'),
+        Icons.qr_code_2_rounded,
+      ),
+      _LoginPhase.waiting => (
+        context.tr('等待扫码', 'Waiting for you to scan the code'),
+        Icons.qr_code_scanner_rounded,
+      ),
+      _LoginPhase.scanned => (
+        context.tr(
+          '已扫码，请在哔哩哔哩 App 确认',
+          'Code scanned. Confirm in the Bilibili app.',
+        ),
+        Icons.smartphone_rounded,
+      ),
+      _LoginPhase.reconnecting => (
+        context.tr('连接中断，正在重试', 'Connection lost. Retrying…'),
+        Icons.sync_rounded,
+      ),
+      _LoginPhase.expired => (
+        context.tr('二维码已过期', 'QR code expired'),
+        Icons.timer_off_outlined,
+      ),
+      _LoginPhase.failed => (
+        _error == null
+            ? context.tr('无法获取二维码', 'Unable to get QR code')
+            : _accountError(context, _error!),
+        Icons.error_outline_rounded,
+      ),
     };
     final retry = _phase == _LoginPhase.expired || _phase == _LoginPhase.failed;
     return PopScope<void>(
@@ -315,7 +371,13 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
           body: SafeArea(
             child: Column(
               children: [
-                const _ModalHeader(title: '哔哩哔哩扫码登录', label: '返回'),
+                _ModalHeader(
+                  title: context.tr(
+                    '哔哩哔哩扫码登录',
+                    'Sign in to Bilibili with a QR code',
+                  ),
+                  label: context.tr('返回', 'Back'),
+                ),
                 Expanded(
                   child: ListView(
                     padding: _pageInsets(context, top: 18),
@@ -335,7 +397,10 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
                                     child: Semantics(
                                       container: true,
                                       image: true,
-                                      label: '哔哩哔哩登录二维码',
+                                      label: context.tr(
+                                        '哔哩哔哩登录二维码',
+                                        'Bilibili sign-in QR code',
+                                      ),
                                       child: CustomPaint(
                                         painter: _QrPainter(
                                           _modules,
@@ -375,7 +440,9 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
                                 const SizedBox(height: 15),
                                 FilledButton(
                                   onPressed: _start,
-                                  child: const Text('重新获取二维码'),
+                                  child: Text(
+                                    context.tr('重新获取二维码', 'Get a new QR code'),
+                                  ),
                                 ),
                               ],
                             ],
@@ -384,7 +451,10 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        '使用哔哩哔哩 App 的「扫一扫」扫描二维码。同一台手机上可先截图，再从扫一扫的相册选择截图。',
+                        context.tr(
+                          '使用哔哩哔哩 App 的「扫一扫」扫描二维码。同一台手机上可先截图，再从扫一扫的相册选择截图。',
+                          'Scan the code with the Bilibili app. On the same phone, take a screenshot and choose it from the scanner’s photo gallery.',
+                        ),
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: _colors(context).onSurfaceVariant,
                         ),
@@ -400,7 +470,7 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
                               context.go('/settings');
                             }
                           },
-                          child: const Text('取消登录'),
+                          child: Text(context.tr('取消登录', 'Cancel sign-in')),
                         ),
                       ),
                     ],

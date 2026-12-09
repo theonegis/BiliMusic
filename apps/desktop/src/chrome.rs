@@ -47,14 +47,14 @@ impl Control {
         }
     }
 
-    fn label(self, mac: bool, expanded: bool) -> &'static str {
+    fn label(self, language: UiLanguage, mac: bool, expanded: bool) -> &'static str {
         match self {
-            Self::Close => "关闭窗口",
-            Self::Minimize => "最小化",
-            Self::Zoom if mac && expanded => "退出全屏",
-            Self::Zoom if mac => "进入全屏",
-            Self::Zoom if expanded => "还原窗口",
-            Self::Zoom => "最大化",
+            Self::Close => tr(language, "关闭窗口", "Close Window"),
+            Self::Minimize => tr(language, "最小化", "Minimize"),
+            Self::Zoom if mac && expanded => tr(language, "退出全屏", "Exit Full Screen"),
+            Self::Zoom if mac => tr(language, "进入全屏", "Enter Full Screen"),
+            Self::Zoom if expanded => tr(language, "还原窗口", "Restore Window"),
+            Self::Zoom => tr(language, "最大化", "Maximize"),
         }
     }
 
@@ -70,6 +70,7 @@ impl Control {
 pub(super) fn title_bar(
     title: gpui::Div,
     background: Background,
+    language: UiLanguage,
     window: &mut Window,
     cx: &mut Context<Player>,
 ) -> impl IntoElement + use<> {
@@ -151,7 +152,7 @@ pub(super) fn title_bar(
                 Control::Minimize => controls.minimize,
                 Control::Zoom => mac || controls.maximize || window.is_fullscreen(),
             };
-            available.then(|| caption_button(action, window, cx))
+            available.then(|| caption_button(action, language, window, cx))
         }));
 
     let bar = div()
@@ -173,6 +174,7 @@ pub(super) fn title_bar(
 
 fn caption_button(
     action: Control,
+    language: UiLanguage,
     window: &Window,
     cx: &mut Context<Player>,
 ) -> impl IntoElement + use<> {
@@ -180,7 +182,7 @@ fn caption_button(
     let windows = cfg!(target_os = "windows");
     let native_buttons = windows && !window.is_fullscreen();
     let expanded = window.is_fullscreen() || (!mac && window.is_maximized());
-    let label = action.label(mac, expanded);
+    let label = action.label(language, mac, expanded);
     let button = div()
         .id(action.id())
         .flex()

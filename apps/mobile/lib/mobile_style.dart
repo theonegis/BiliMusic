@@ -8,20 +8,23 @@ const _lightInk = Color(0xff15383e);
 const _darkInk = Color(0xffe7f6f4);
 
 enum ThemeAccent {
-  red('暖红', Color(0xffdf5d68)),
-  orange('橙', Color(0xffeb8c43)),
-  yellow('黄', Color(0xffd9a91c)),
-  green('绿', Color(0xff49a86e)),
-  cyan('极光青', Color(0xff087977)),
-  blue('蓝', Color(0xff4e86d8)),
-  purple('紫', Color(0xff706bdd)),
-  violet('堇紫', Color(0xff9a67cd)),
-  black('墨', Color(0xff22232c));
+  red('红色', 'Red', Color(0xffdf5d68)),
+  orange('橙色', 'Orange', Color(0xffeb8c43)),
+  yellow('黄色', 'Yellow', Color(0xffd9a91c)),
+  green('绿色', 'Green', Color(0xff49a86e)),
+  cyan('青色', 'Teal', Color(0xff087977)),
+  blue('蓝色', 'Blue', Color(0xff4e86d8)),
+  purple('紫色', 'Purple', Color(0xff706bdd)),
+  violet('紫罗兰', 'Violet', Color(0xff9a67cd)),
+  black('黑色', 'Black', Color(0xff112831));
 
-  const ThemeAccent(this.label, this.color);
+  const ThemeAccent(this._chinese, this._english, this.color);
 
-  final String label;
+  final String _chinese;
+  final String _english;
   final Color color;
+
+  String label(BuildContext context) => context.tr(_chinese, _english);
 
   static ThemeAccent fromName(String name) =>
       values.firstWhere((accent) => accent.name == name, orElse: () => cyan);

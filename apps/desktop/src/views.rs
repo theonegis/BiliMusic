@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::{QueueEntry, Video, format_time};
-use crate::remote_library::Source;
+use crate::remote_library::{FolderNotice, Source};
+use crate::ui_text::{message, tr_format};
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, BoxShadow, ClickEvent, Corner, Div, ElementId,
     EntityInputHandler, FontWeight, Hsla, ImageSource, ObjectFit, Pixels, Resource, SharedString,
@@ -12,6 +13,7 @@ use gpui_component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
+    select::Select,
     slider::Slider,
 };
 
@@ -250,6 +252,14 @@ fn track_labels(title: &str, artist: &str, color: Palette) -> Div {
         )
 }
 
+fn track_artist(track: &Track, language: UiLanguage) -> &str {
+    if track.local_path.is_some() && track.artist == "本地文件" {
+        tr(language, "本地文件", "Local File")
+    } else {
+        &track.artist
+    }
+}
+
 fn timestamp(milliseconds: i64, color: Palette) -> Div {
     muted(format_time(milliseconds), color)
         .w(px(47.))
@@ -319,6 +329,7 @@ impl Player {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let language = self.snapshot.ui_language;
         let dark = cx.theme().mode == ThemeMode::Dark;
         let color = Palette::new(dark, self.snapshot.theme_accent);
         let viewport = window.viewport_size();
@@ -335,10 +346,10 @@ impl Player {
             };
         let compact_queue = queue_visible && !wide;
         let page_title = match self.page {
-            Page::Home => "首页",
-            Page::Search => "搜索",
-            Page::Library => "音乐库",
-            Page::Settings => "设置",
+            Page::Home => tr(language, "首页", "Home"),
+            Page::Search => tr(language, "搜索", "Search"),
+            Page::Library => tr(language, "音乐库", "Library"),
+            Page::Settings => tr(language, "设置", "Settings"),
         };
         let page_content = (!self.lyrics_open && !compact_queue).then(|| {
             let (content, scroll) = match self.page {
@@ -355,7 +366,12 @@ impl Player {
                 Page::Settings => (self.settings(color, cx), &self.settings_scroll),
             };
             column()
-                .id(page_title)
+                .id(match self.page {
+                    Page::Home => "home-content",
+                    Page::Search => "search-content",
+                    Page::Library => "library-content",
+                    Page::Settings => "settings-content",
+                })
                 .track_scroll(scroll)
                 .flex_1()
                 .h_full()
@@ -408,7 +424,13 @@ impl Player {
                             .child(ico("bili/brand.svg")),
                     )
                     .child(div().flex_1().min_w_0().truncate().child("BiliMusic"));
-                view.child(chrome::title_bar(brand, color.caption(), window, cx))
+                view.child(chrome::title_bar(
+                    brand,
+                    color.caption(),
+                    language,
+                    window,
+                    cx,
+                ))
             })
             .when(self.lyrics_open, |view| {
                 view.child(self.full_lyrics(color, gutter, cx))
@@ -450,16 +472,21 @@ impl Player {
                                         .border_color(color.edge.opacity(0.82))
                                         .children(
                                             [
-                                                ("home", "首页", "bili/home.svg", Page::Home),
+                                                (
+                                                    "home",
+                                                    tr(language, "首页", "Home"),
+                                                    "bili/home.svg",
+                                                    Page::Home,
+                                                ),
                                                 (
                                                     "library",
-                                                    "音乐库",
+                                                    tr(language, "音乐库", "Library"),
                                                     "bili/library.svg",
                                                     Page::Library,
                                                 ),
                                                 (
                                                     "settings",
-                                                    "设置",
+                                                    tr(language, "设置", "Settings"),
                                                     "icons/settings-2.svg",
                                                     Page::Settings,
                                                 ),
@@ -521,12 +548,20 @@ impl Player {
     }
 
     fn full_lyrics(&self, color: Palette, gutter: Pixels, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
         let track = self.snapshot.current().map(|entry| &entry.track);
-        let metadata = track.map_or("选择歌曲后查看歌词", |track| track.title.as_str());
+        let metadata = track.map_or(
+            tr(
+                language,
+                "选择歌曲后查看歌词",
+                "Select a track to see its lyrics",
+            ),
+            |track| track.title.as_str(),
+        );
         let import_label = if self.lyric_importing {
-            "正在导入…"
+            tr(language, "正在导入…", "Importing…")
         } else {
-            "导入歌词"
+            tr(language, "导入歌词", "Import Lyrics")
         };
         let mut lyrics_page = column()
             .flex_1()
@@ -538,25 +573,27 @@ impl Player {
                 row()
                     .gap(px(10.))
                     .child(
-                        label("lyrics-back", "返回").on_click(
-                            cx.listener(|player, _, _, cx| player.toggle_lyrics_view(cx)),
-                        ),
+                        control("lyrics-back", "icons/arrow-left.svg", tr(language, "返回", "Back"))
+                            .flex_shrink_0()
+                            .on_click(
+                                cx.listener(|player, _, _, cx| player.toggle_lyrics_view(cx)),
+                            ),
                     )
                     .child(
                         column()
                             .flex_1()
                             .min_w_0()
-                            .child(heading("正在播放"))
+                            .child(heading(tr(language, "正在播放", "Now Playing")))
                             .child(muted(metadata.to_owned(), color).truncate()),
                     )
                     .when(track.is_some_and(|track| track.local_path.is_none()), |row| {
                         row.child(
-                            label("playback-display-lyrics", "歌词")
+                            label("playback-display-lyrics", tr(language, "歌词", "Lyrics"))
                                 .selected(!self.video.enabled)
                                 .on_click(cx.listener(|player, _, _, cx| player.set_video(false, cx))),
                         )
                         .child(
-                            label("playback-display-video", "视频")
+                            label("playback-display-video", tr(language, "视频", "Video"))
                                 .selected(self.video.enabled)
                                 .on_click(cx.listener(|player, _, _, cx| {
                                     if !player.video.enabled {
@@ -572,7 +609,7 @@ impl Player {
                     })
                     .when(
                         !self.video.enabled && matches!(self.lyrics, LyricStatus::Ready(ref lyrics) if lyrics.is_online()),
-                        |row| row.child(muted("歌词来源 · LRCLIB", color).flex_shrink_0()),
+                        |row| row.child(muted(tr(language, "歌词来源 · LRCLIB", "Lyrics from LRCLIB"), color).flex_shrink_0()),
                     ),
             )
             .when_some(self.error.as_ref(), |view, message| {
@@ -597,9 +634,13 @@ impl Player {
                     })
                     .when_some(error, |panel, error| {
                         panel
-                            .child(div().text_color(rgb(0xffffff)).child(error.clone()))
                             .child(
-                                label("video-retry", "重试")
+                                div()
+                                    .text_color(rgb(0xffffff))
+                                    .child(message(language, error).to_owned()),
+                            )
+                            .child(
+                                label("video-retry", tr(language, "重试", "Retry"))
                                     .text_color(rgb(0xffffff))
                                     .on_click(
                                         cx.listener(|player, _, _, cx| player.set_video(true, cx)),
@@ -607,7 +648,11 @@ impl Player {
                             )
                     })
                     .when(image.is_none() && error.is_none(), |panel| {
-                        panel.child(div().text_color(rgb(0xffffff)).child("正在加载视频…"))
+                        panel.child(div().text_color(rgb(0xffffff)).child(tr(
+                            language,
+                            "正在加载视频…",
+                            "Loading video…",
+                        )))
                     }),
             );
         }
@@ -660,13 +705,23 @@ impl Player {
             }
             state => {
                 let message = match state {
-                    LyricStatus::Loading => "正在查找歌词…",
-                    LyricStatus::Failed(message) => message,
-                    _ if track.is_none() => "播放歌曲后，可以在这里查看歌词。",
-                    _ if track.is_some_and(|track| track.local_path.is_none()) => {
-                        "没有找到和这个视频匹配的歌词。你可以导入歌词文件（.lrc）。"
-                    }
-                    _ => "这首歌还没有歌词。你可以导入歌词文件（.lrc）。",
+                    LyricStatus::Loading => tr(language, "正在查找歌词…", "Finding lyrics…"),
+                    LyricStatus::Failed(error) => message(language, error),
+                    _ if track.is_none() => tr(
+                        language,
+                        "播放歌曲后，可以在这里查看歌词。",
+                        "Play a track to see its lyrics here.",
+                    ),
+                    _ if track.is_some_and(|track| track.local_path.is_none()) => tr(
+                        language,
+                        "没有找到和这个视频匹配的歌词。你可以导入歌词文件（.lrc）。",
+                        "No matching lyrics for this video. You can import an .lrc file.",
+                    ),
+                    _ => tr(
+                        language,
+                        "这首歌还没有歌词。你可以导入歌词文件（.lrc）。",
+                        "This track has no lyrics yet. You can import an .lrc file.",
+                    ),
                 };
                 panel
                     .items_center()
@@ -678,7 +733,7 @@ impl Player {
                         matches!(state, LyricStatus::Failed(_)) && track.is_some(),
                         |panel| {
                             panel.child(
-                                label("lyrics-retry", "重试").on_click(
+                                label("lyrics-retry", tr(language, "重试", "Retry")).on_click(
                                     cx.listener(|player, _, _, cx| player.retry_lyrics(cx)),
                                 ),
                             )
@@ -691,6 +746,7 @@ impl Player {
     }
 
     fn search_bar(&self, color: Palette, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
         row()
             .w_full()
             .h(px(46.))
@@ -710,7 +766,7 @@ impl Player {
                         input.suffix(
                             Button::new("search-clear")
                                 .icon(ico("bili/broom.svg"))
-                                .tooltip("清除搜索内容")
+                                .tooltip(tr(language, "清除搜索内容", "Clear Search"))
                                 .ghost()
                                 .xsmall()
                                 .tab_stop(false)
@@ -731,12 +787,13 @@ impl Player {
                     .primary()
                     .small()
                     .w(px(65.))
-                    .label("搜索")
+                    .label(tr(language, "搜索", "Search"))
                     .on_click(cx.listener(|this, _, window, cx| this.submit_search(window, cx))),
             )
     }
 
-    fn error_bar(&self, message: &str, color: Palette, cx: &mut Context<Self>) -> Div {
+    fn error_bar(&self, error: &str, color: Palette, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
         row()
             .justify_between()
             .px(px(12.))
@@ -751,25 +808,29 @@ impl Player {
                     .flex_1()
                     .min_w_0()
                     .text_color(color.ink)
-                    .child(message.to_owned()),
+                    .child(message(language, error).to_owned()),
             )
             .when(self.error_is_playback, |this| {
                 this.child(
-                    label("retry-play", "重试")
+                    label("retry-play", tr(language, "重试", "Retry"))
                         .on_click(cx.listener(|this, _, _, cx| this.start_playback(cx))),
                 )
             })
             .child(
-                control("dismiss-error", "icons/close.svg", "关闭提示").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.error = None;
-                        cx.notify();
-                    },
-                )),
+                control(
+                    "dismiss-error",
+                    "icons/close.svg",
+                    tr(language, "关闭提示", "Dismiss"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.error = None;
+                    cx.notify();
+                })),
             )
     }
 
     fn home(&self, color: Palette, short: bool, cx: &mut Context<Self>) -> AnyElement {
+        let language = self.snapshot.ui_language;
         let last = self
             .snapshot
             .current()
@@ -777,22 +838,34 @@ impl Player {
             .or_else(|| self.snapshot.queue.first().map(|entry| &entry.track))
             .or_else(|| self.snapshot.history.first());
         let title = last
-            .map_or("搜索并开始收听", |track| track.title.as_str())
+            .map_or(
+                tr(language, "搜索并开始收听", "Find something to play"),
+                |track| track.title.as_str(),
+            )
             .to_owned();
         let details = last.map_or(
-            "输入歌曲名称、视频编号（BV 号）或 B 站视频链接。".to_owned(),
+            tr(
+                language,
+                "输入歌曲名称、视频编号（BV 号）或 B 站视频链接。",
+                "Enter a track name, BV number, or Bilibili video link.",
+            )
+            .to_owned(),
             |track| {
                 if self.position > 0 {
-                    format!("{} · {}", track.artist, format_time(self.position))
+                    format!(
+                        "{} · {}",
+                        track_artist(track, language),
+                        format_time(self.position)
+                    )
                 } else {
-                    track.artist.clone()
+                    track_artist(track, language).to_owned()
                 }
             },
         );
         let play_button = if self.wants_play && self.play_state != Playback::Failed {
-            "暂停"
+            tr(language, "暂停", "Pause")
         } else {
-            "继续播放"
+            tr(language, "继续播放", "Resume")
         };
         let media_path = last
             .and_then(|track| assets::cover_path(&track.cover_url))
@@ -859,9 +932,9 @@ impl Player {
                                             .text_color(light)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(if last.is_some() {
-                                                "继续收听"
+                                                tr(language, "继续收听", "Keep Listening")
                                             } else {
-                                                "B 站音乐"
+                                                tr(language, "B 站音乐", "Bilibili Music")
                                             }),
                                     )
                                     .child(
@@ -906,7 +979,7 @@ impl Player {
                                             .custom(hero_button)
                                             .small()
                                             .rounded(px(8.))
-                                            .label("搜索音乐")
+                                            .label(tr(language, "搜索音乐", "Search Music"))
                                             .icon(ico("icons/search.svg"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.search_input.update(cx, |state, cx| {
@@ -927,18 +1000,28 @@ impl Player {
                             .justify_between()
                             .px(px(6.))
                             .min_h(px(31.))
-                            .child(heading("最近播放"))
+                            .child(heading(tr(language, "最近播放", "Recently Played")))
                             .when(!self.snapshot.history.is_empty(), |bar| {
-                                bar.child(label("show-history", "查看全部").on_click(
-                                    cx.listener(|this, _, _, cx| this.open_library_history(cx)),
-                                ))
+                                bar.child(
+                                    label("show-history", tr(language, "查看全部", "View All"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.open_library_history(cx)
+                                        })),
+                                )
                             }),
                     )
                     .when(self.snapshot.history.is_empty(), |card| {
                         card.child(
-                            muted("播放过的曲目会显示在这里。", color)
-                                .px(px(4.))
-                                .py(px(15.)),
+                            muted(
+                                tr(
+                                    language,
+                                    "播放过的曲目会显示在这里。",
+                                    "Tracks you play will appear here.",
+                                ),
+                                color,
+                            )
+                            .px(px(4.))
+                            .py(px(15.)),
                         )
                     })
                     .children(self.snapshot.history.iter().take(5).enumerate().map(
@@ -959,6 +1042,7 @@ impl Player {
     }
 
     fn search_page(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let language = self.snapshot.ui_language;
         let can_return =
             matches!(self.lookup, Some(Lookup::Detail { .. })) && self.results.is_some();
         let section = color
@@ -968,24 +1052,28 @@ impl Player {
             .when(can_return, |card| {
                 card.child(
                     row().child(
-                        label("return-results", "搜索结果")
+                        label("return-results", tr(language, "搜索结果", "Search Results"))
                             .on_click(cx.listener(|this, _, _, cx| this.show_results(cx))),
                     ),
                 )
             });
         if self.search_loading {
             return section
-                .child(muted("正在获取内容…", color).p(px(12.)))
+                .child(muted(tr(language, "正在获取内容…", "Loading…"), color).p(px(12.)))
                 .into_any_element();
         }
         if let Some(error) = &self.search_error {
             let lookup = self.lookup.clone();
             return section
-                .child(div().p(px(10.)).child(error.clone()))
+                .child(div().p(px(10.)).child(message(language, error).to_owned()))
                 .when_some(lookup, |card, lookup| {
-                    card.child(row().child(label("retry-lookup", "重试").on_click(
-                        cx.listener(move |this, _, _, cx| this.start_lookup(lookup.clone(), cx)),
-                    )))
+                    card.child(row().child(
+                        label("retry-lookup", tr(language, "重试", "Retry")).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.start_lookup(lookup.clone(), cx)
+                            }),
+                        ),
+                    ))
                 })
                 .into_any_element();
         }
@@ -1005,7 +1093,13 @@ impl Player {
                             linear_color_stop(color.paper, 0.87),
                         ))
                         .when_some(selected, |header, track| {
-                            let info = format!("{} · 共 {} 段", track.artist, detail.tracks.len());
+                            let info = tr_format!(
+                                language,
+                                "{} · 共 {} 段",
+                                "{} · {} parts",
+                                track.artist,
+                                detail.tracks.len()
+                            );
                             header
                                 .child(cover(&track.cover_url, &track.title, 58., color))
                                 .child(track_labels(&track.title, &info, color))
@@ -1014,7 +1108,7 @@ impl Player {
                             Button::new("play-selected-part")
                                 .small()
                                 .primary()
-                                .label("播放所选分段")
+                                .label(tr(language, "播放所选分段", "Play Selected Part"))
                                 .disabled(play.is_none())
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Some(track) = &play {
@@ -1023,7 +1117,11 @@ impl Player {
                                 })),
                         ),
                 )
-                .child(heading("视频分段").px(px(6.)).pt(px(6.)))
+                .child(
+                    heading(tr(language, "视频分段", "Video Parts"))
+                        .px(px(6.))
+                        .pt(px(6.)),
+                )
                 .children(detail.tracks.iter().enumerate().map(|(i, track)| {
                     self.track_row(
                         "parts",
@@ -1039,7 +1137,17 @@ impl Player {
         }
         let Some(results) = &self.results else {
             return section
-                .child(muted("输入关键词、视频编号（BV 号）或视频链接。", color).p(px(10.)))
+                .child(
+                    muted(
+                        tr(
+                            language,
+                            "输入关键词、视频编号（BV 号）或视频链接。",
+                            "Enter a keyword, BV number, or video link.",
+                        ),
+                        color,
+                    )
+                    .p(px(10.)),
+                )
                 .into_any_element();
         };
         let term = self.query.clone();
@@ -1047,12 +1155,24 @@ impl Player {
         let current = self.search_page;
         section
             .child(
-                row()
-                    .justify_between()
-                    .child(heading(format!("搜索结果 · {term}")).min_w_0().flex_1()),
+                row().justify_between().child(
+                    heading(tr_format!(
+                        language,
+                        "搜索结果 · {term}",
+                        "Search Results · {term}"
+                    ))
+                    .min_w_0()
+                    .flex_1(),
+                ),
             )
             .when(results.videos.is_empty(), |card| {
-                card.child(muted("没有找到匹配的内容。", color).p(px(10.)))
+                card.child(
+                    muted(
+                        tr(language, "没有找到匹配的内容。", "No matches found."),
+                        color,
+                    )
+                    .p(px(10.)),
+                )
             })
             .children(
                 results
@@ -1066,7 +1186,7 @@ impl Player {
                     .justify_end()
                     .gap(px(5.))
                     .child(
-                        label("prev-results", "上一页")
+                        label("prev-results", tr(language, "上一页", "Previous Page"))
                             .disabled(current <= 1)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.start_lookup(
@@ -1078,9 +1198,12 @@ impl Player {
                                 );
                             })),
                     )
-                    .child(muted(format!("第 {current} 页"), color))
+                    .child(muted(
+                        tr_format!(language, "第 {current} 页", "Page {current}"),
+                        color,
+                    ))
                     .child(
-                        label("next-results", "下一页")
+                        label("next-results", tr(language, "下一页", "Next Page"))
                             .disabled(!results.has_more)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.start_lookup(
@@ -1103,17 +1226,21 @@ impl Player {
         color: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let language = self.snapshot.ui_language;
         let input = video.bvid.clone();
         let play_input = input.clone();
         let cache_input = input.clone();
         let caching = self.caching_audio.contains(&input);
         let cached = video.cached || self.cached_audio.contains(&input);
         let (cache_icon, cache_label) = if cached {
-            ("icons/check.svg", "已缓存")
+            ("icons/check.svg", tr(language, "已缓存", "Cached"))
         } else if caching {
-            ("icons/loader-circle.svg", "正在缓存")
+            (
+                "icons/loader-circle.svg",
+                tr(language, "正在缓存", "Caching"),
+            )
         } else {
-            ("bili/download.svg", "缓存歌曲")
+            ("bili/download.svg", tr(language, "缓存歌曲", "Cache Track"))
         };
         row()
             .h(px(56.))
@@ -1125,30 +1252,35 @@ impl Player {
             .child(track_labels(&video.title, &video.artist, color))
             .child(timestamp(video.duration_ms, color))
             .child(
-                label(("detail-video", index), "查看分段").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.start_lookup(
-                            Lookup::Detail {
-                                input: input.clone(),
-                                play: false,
-                            },
-                            cx,
-                        );
-                    },
-                )),
+                label(
+                    ("detail-video", index),
+                    tr(language, "查看分段", "View Parts"),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_lookup(
+                        Lookup::Detail {
+                            input: input.clone(),
+                            play: false,
+                        },
+                        cx,
+                    );
+                })),
             )
             .child(
-                control(("play-video", index), "bili/play.svg", "播放").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.start_lookup(
-                            Lookup::Detail {
-                                input: play_input.clone(),
-                                play: true,
-                            },
-                            cx,
-                        );
-                    },
-                )),
+                control(
+                    ("play-video", index),
+                    "bili/play.svg",
+                    tr(language, "播放", "Play"),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_lookup(
+                        Lookup::Detail {
+                            input: play_input.clone(),
+                            play: true,
+                        },
+                        cx,
+                    );
+                })),
             )
             .child(
                 control(("cache-video", index), cache_icon, cache_label)
@@ -1164,6 +1296,7 @@ impl Player {
     }
 
     fn library(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let language = self.snapshot.ui_language;
         column()
             .gap(SECTION_GAP)
             .child(
@@ -1172,7 +1305,7 @@ impl Player {
                         .flex_wrap()
                         .gap(px(6.))
                         .child(
-                            label("library-local", "本机")
+                            label("library-local", tr(language, "本机", "On This Device"))
                                 .selected(self.remote.source.is_none())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.selected_list = Some(LIKED_PLAYLIST_ID);
@@ -1180,7 +1313,7 @@ impl Player {
                                 })),
                         )
                         .children(Source::ALL.into_iter().enumerate().map(|(index, source)| {
-                            label(("library-source", index), source.title())
+                            label(("library-source", index), source.title(language))
                                 .selected(self.remote.source == Some(source))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.choose_remote_source(Some(source), cx);
@@ -1196,6 +1329,7 @@ impl Player {
     }
 
     fn remote_library(&self, source: Source, color: Palette, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
         let state = &self.remote;
         color
             .panel()
@@ -1210,7 +1344,7 @@ impl Player {
                             state
                                 .folder
                                 .as_ref()
-                                .map_or(source.title(), |folder| &folder.title)
+                                .map_or(source.title(language), |folder| &folder.title)
                                 .to_owned(),
                         )
                         .min_w_0()
@@ -1218,22 +1352,27 @@ impl Player {
                         .truncate(),
                     )
                     .when(state.folder.is_some(), |bar| {
-                        bar.child(label("remote-back", "返回收藏夹").on_click(cx.listener(
-                            |this, _, _, cx| {
+                        bar.child(
+                            label(
+                                "remote-back",
+                                tr(language, "返回收藏夹", "Back to Favorites"),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.choose_remote_source(Some(Source::Favorites), cx);
-                            },
-                        )))
+                            })),
+                        )
                         .child(
-                            label("remote-append", "全部加入播放列表")
-                                .primary()
-                                .disabled(
-                                    state.busy
-                                        || !state.loaded
-                                        || state.listing.items.is_empty() && !state.has_more(),
-                                )
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.append_remote_folder(cx)),
-                                ),
+                            label(
+                                "remote-append",
+                                tr(language, "全部加入播放列表", "Add All to Queue"),
+                            )
+                            .primary()
+                            .disabled(
+                                state.busy
+                                    || !state.loaded
+                                    || state.listing.items.is_empty() && !state.has_more(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.append_remote_folder(cx))),
                         )
                     }),
             )
@@ -1241,13 +1380,20 @@ impl Player {
                 view.child(
                     row()
                         .gap(px(8.))
-                        .child(muted(error.message.clone(), color).flex_1().min_w_0())
+                        .child(
+                            muted(message(language, &error.message).to_owned(), color)
+                                .flex_1()
+                                .min_w_0(),
+                        )
                         .when(error.code == "account_required", |bar| {
-                            bar.child(label("remote-retry-account", "重试").on_click(
-                                cx.listener(|this, _, _, cx| this.load_remote(false, cx)),
-                            ))
+                            bar.child(
+                                label("remote-retry-account", tr(language, "重试", "Retry"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.load_remote(false, cx)),
+                                    ),
+                            )
                             .child(
-                                label("remote-login", "账号设置")
+                                label("remote-login", tr(language, "账号设置", "Account Settings"))
                                     .primary()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.remote.reset(None);
@@ -1258,21 +1404,60 @@ impl Player {
                             )
                         })
                         .when(error.code != "account_required" && !state.loaded, |bar| {
-                            bar.child(label("remote-retry", "重试").on_click(
-                                cx.listener(|this, _, _, cx| this.load_remote(false, cx)),
-                            ))
+                            bar.child(
+                                label("remote-retry", tr(language, "重试", "Retry")).on_click(
+                                    cx.listener(|this, _, _, cx| this.load_remote(false, cx)),
+                                ),
+                            )
                         }),
                 )
             })
-            .when_some(state.message.as_ref(), |view, message| {
-                view.child(muted(message.clone(), color))
+            .when_some(state.message.as_ref(), |view, notice| {
+                let text = match *notice {
+                    FolderNotice::Empty => tr(
+                        language,
+                        "收藏夹里没有可加入播放列表的视频。",
+                        "This folder contains no videos to add to the queue.",
+                    )
+                    .to_owned(),
+                    FolderNotice::Added { count, skipped: 0 } => {
+                        tr_format!(language, "已加入 {count} 首", "Added {count}")
+                    }
+                    FolderNotice::Added { count, skipped } => {
+                        tr_format!(
+                            language,
+                            "已加入 {count} 首，跳过 {skipped} 项",
+                            "Added {count}, skipped {skipped}"
+                        )
+                    }
+                };
+                view.child(muted(text, color))
             })
             .when(
                 state.loaded && state.listing.folders.is_empty() && state.listing.items.is_empty(),
-                |view| view.child(muted("此列表暂无可播放的视频。", color).py(px(12.))),
+                |view| {
+                    view.child(
+                        muted(
+                            tr(
+                                language,
+                                "此列表暂无可播放的视频。",
+                                "There are no playable videos in this list.",
+                            ),
+                            color,
+                        )
+                        .py(px(12.)),
+                    )
+                },
             )
             .when(state.listing.truncated, |view| {
-                view.child(muted("哔哩哔哩只返回了部分稍后再看条目。", color))
+                view.child(muted(
+                    tr(
+                        language,
+                        "哔哩哔哩只返回了部分稍后再看条目。",
+                        "Bilibili returned only some Watch Later items.",
+                    ),
+                    color,
+                ))
             })
             .children(
                 state
@@ -1296,10 +1481,13 @@ impl Player {
                                     .flex_1()
                                     .min_w_0()
                                     .child(div().truncate().child(folder.title.clone()))
-                                    .child(muted(format!("{} 项", folder.count), color)),
+                                    .child(muted(
+                                        tr_format!(language, "{} 项", "{} items", folder.count),
+                                        color,
+                                    )),
                             )
                             .child(
-                                label(("remote-folder", index), "打开")
+                                label(("remote-folder", index), tr(language, "打开", "Open"))
                                     .disabled(state.busy)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.open_remote_folder(open.clone(), cx)
@@ -1327,9 +1515,9 @@ impl Player {
                         label(
                             ("remote-item", index),
                             if item.position_ms > 0 {
-                                "继续播放"
+                                tr(language, "继续播放", "Resume")
                             } else {
-                                "播放"
+                                tr(language, "播放", "Play")
                             },
                         )
                         .flex_shrink_0()
@@ -1340,11 +1528,14 @@ impl Player {
                     )
             }))
             .when(state.busy, |view| {
-                view.child(muted("正在读取 B 站…", color))
+                view.child(muted(
+                    tr(language, "正在读取 B 站…", "Loading from Bilibili…"),
+                    color,
+                ))
             })
             .when(state.has_more(), |view| {
                 view.child(
-                    label("remote-load-more", "加载更多")
+                    label("remote-load-more", tr(language, "加载更多", "Load More"))
                         .disabled(state.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.load_remote(true, cx))),
                 )
@@ -1352,16 +1543,20 @@ impl Player {
     }
 
     fn local_library(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let language = self.snapshot.ui_language;
         let show_history = self.selected_list.is_none();
         let playlist = self
             .selected_list
             .and_then(|id| self.snapshot.playlists.iter().find(|list| list.id == id));
         let (title, tracks) = if show_history {
-            ("播放历史", self.snapshot.history.as_slice())
+            (
+                tr(language, "播放历史", "Playback History"),
+                self.snapshot.history.as_slice(),
+            )
         } else {
-            playlist.map_or(("喜欢", &[][..]), |list| {
+            playlist.map_or((tr(language, "喜欢", "Liked"), &[][..]), |list| {
                 let title = if list.id == LIKED_PLAYLIST_ID {
-                    "喜欢"
+                    tr(language, "喜欢", "Liked")
                 } else {
                     &list.name
                 };
@@ -1382,24 +1577,36 @@ impl Player {
                                 .justify_between()
                                 .flex_wrap()
                                 .gap(px(8.))
-                                .child(heading("本机歌单"))
+                                .child(heading(tr(language, "本机歌单", "Local Playlists")))
                                 .child(
                                     row()
                                         .flex_wrap()
                                         .gap(px(5.))
-                                        .child(label("library-history", "播放历史").on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.open_library_history(cx)
-                                            }),
-                                        ))
-                                        .child(label("local-file", "打开本地音频").on_click(
-                                            cx.listener(|this, _, _, cx| this.pick_files(cx)),
-                                        ))
+                                        .child(
+                                            label(
+                                                "library-history",
+                                                tr(language, "播放历史", "Playback History"),
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.open_library_history(cx)
+                                                }),
+                                            ),
+                                        )
+                                        .child(
+                                            label(
+                                                "local-file",
+                                                tr(language, "打开本地音频", "Open Local Audio"),
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.pick_files(cx)),
+                                            ),
+                                        )
                                         .child(
                                             Button::new("new-list")
                                                 .small()
                                                 .primary()
-                                                .label("新建歌单")
+                                                .label(tr(language, "新建歌单", "New Playlist"))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.edit_playlist_name(
                                                         LibraryInput::Create,
@@ -1415,17 +1622,20 @@ impl Player {
                                 row()
                                     .gap(px(6.))
                                     .child(Input::new(&self.name_input).w(px(250.)).small())
-                                    .child(label("save-list-name", "保存").primary().on_click(
-                                        cx.listener(|this, _, window, cx| {
-                                            this.save_playlist_name(window, cx)
-                                        }),
-                                    ))
-                                    .child(label("cancel-list-name", "取消").on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            this.name_editor = None;
-                                            cx.notify();
-                                        }),
-                                    )),
+                                    .child(
+                                        label("save-list-name", tr(language, "保存", "Save"))
+                                            .primary()
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.save_playlist_name(window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        label("cancel-list-name", tr(language, "取消", "Cancel"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.name_editor = None;
+                                                cx.notify();
+                                            })),
+                                    ),
                             )
                         })
                         .child(
@@ -1440,7 +1650,7 @@ impl Player {
                                     label(
                                         ("playlist", id as usize),
                                         if id == LIKED_PLAYLIST_ID {
-                                            "喜欢".into()
+                                            tr(language, "喜欢", "Liked").into()
                                         } else {
                                             list.name.clone()
                                         },
@@ -1468,13 +1678,19 @@ impl Player {
                             .gap(px(6.))
                             .when(show_history, |header| {
                                 header.child(
-                                    control("history-back", "icons/arrow-left.svg", "返回歌单")
-                                        .flex_shrink_0()
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    control(
+                                        "history-back",
+                                        "icons/arrow-left.svg",
+                                        tr(language, "返回歌单", "Back to Playlists"),
+                                    )
+                                    .flex_shrink_0()
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
                                             this.selected_list = Some(LIKED_PLAYLIST_ID);
                                             this.library_scroll = ScrollHandle::new();
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 )
                             })
                             .child(heading(title.to_owned()).min_w_0().flex_1())
@@ -1486,31 +1702,46 @@ impl Player {
                                         self.selected_list.filter(|id| *id != LIKED_PLAYLIST_ID),
                                         |buttons, id| {
                                             buttons
-                                                .child(label("rename-list", "重命名").on_click(
-                                                    cx.listener(move |this, _, window, cx| {
-                                                        this.edit_playlist_name(
-                                                            LibraryInput::Rename(id),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }),
-                                                ))
-                                                .child(label("delete-list", "删除").on_click(
-                                                    cx.listener(move |this, _, window, cx| {
-                                                        this.confirm_delete_list(id, window, cx);
-                                                    }),
-                                                ))
+                                                .child(
+                                                    label(
+                                                        "rename-list",
+                                                        tr(language, "重命名", "Rename"),
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.edit_playlist_name(
+                                                                LibraryInput::Rename(id),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    )),
+                                                )
+                                                .child(
+                                                    label(
+                                                        "delete-list",
+                                                        tr(language, "删除", "Delete"),
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.confirm_delete_list(
+                                                                id, window, cx,
+                                                            );
+                                                        },
+                                                    )),
+                                                )
                                         },
                                     )
                                     .when(show_history && !tracks.is_empty(), |buttons| {
-                                        buttons.child(label("clear-history", "清空").on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.command(json!({"op":"clear_history"}), cx);
-                                            }),
-                                        ))
+                                        buttons.child(
+                                            label("clear-history", tr(language, "清空", "Clear"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.command(json!({"op":"clear_history"}), cx);
+                                                })),
+                                        )
                                     })
                                     .child(
-                                        label("play-library", "播放全部")
+                                        label("play-library", tr(language, "播放全部", "Play All"))
                                             .primary()
                                             .disabled(tracks.is_empty())
                                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1521,9 +1752,17 @@ impl Player {
                     )
                     .when(tracks.is_empty(), |panel| {
                         let message = if show_history {
-                            "暂无播放记录。"
+                            tr(
+                                language,
+                                "暂无播放记录。",
+                                "Your playback history is empty.",
+                            )
                         } else {
-                            "添加曲目后，它们会显示在这里。"
+                            tr(
+                                language,
+                                "添加曲目后，它们会显示在这里。",
+                                "Tracks you add will appear here.",
+                            )
                         };
                         panel.child(muted(message, color).py(px(16.)))
                     })
@@ -1547,48 +1786,69 @@ impl Player {
     }
 
     fn account_settings(&self, color: Palette, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
         use crate::login::{Flow, Session};
 
         let signed_in = matches!(self.login.session, Session::SignedIn { .. });
         let status = if self.login.checking {
-            "正在检查登录状态…".into()
+            tr(language, "正在检查登录状态…", "Checking sign-in status…").into()
         } else {
             match &self.login.session {
-                Session::Guest => "未登录".into(),
-                Session::Expired => "登录已过期，请重新扫码。".into(),
+                Session::Guest => tr(language, "未登录", "Signed out").into(),
+                Session::Expired => tr(
+                    language,
+                    "登录已过期，请重新扫码。",
+                    "Your session expired. Scan a new code to sign in.",
+                )
+                .into(),
                 Session::SignedIn {
                     name,
                     persistent: true,
-                } => format!("已登录 · {name}"),
+                } => tr_format!(language, "已登录 · {name}", "Signed in · {name}"),
                 Session::SignedIn {
                     name,
                     persistent: false,
                 } => {
-                    format!("已登录 · {name}（仅本次使用有效）")
+                    tr_format!(
+                        language,
+                        "已登录 · {name}（仅本次使用有效）",
+                        "Signed in · {name} (this session only)"
+                    )
                 }
             }
         };
         let action = match &self.login.flow {
             Flow::Starting | Flow::Code(_) => {
-                label("cancel-account-login", "取消").on_click(cx.listener(|this, _, _, cx| {
-                    this.login.cancel(&this.engine, &this.tx);
-                    cx.notify();
-                }))
+                label("cancel-account-login", tr(language, "取消", "Cancel")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.login.cancel(&this.engine, &this.tx);
+                        cx.notify();
+                    },
+                ))
             }
-            Flow::SigningOut => label("account-sign-out-pending", "正在退出…").disabled(true),
-            Flow::Idle if signed_in => label("account-sign-out", "退出登录")
-                .disabled(self.login.checking)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.login.sign_out(&this.engine, &this.tx);
-                    cx.notify();
-                })),
-            Flow::Idle => label("account-start-login", "登录哔哩哔哩")
-                .primary()
-                .disabled(self.login.checking || self.login.awaiting_code)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.login.start(&this.engine, &this.tx);
-                    cx.notify();
-                })),
+            Flow::SigningOut => label(
+                "account-sign-out-pending",
+                tr(language, "正在退出…", "Signing out…"),
+            )
+            .disabled(true),
+            Flow::Idle if signed_in => {
+                label("account-sign-out", tr(language, "退出登录", "Sign Out"))
+                    .disabled(self.login.checking)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.login.sign_out(&this.engine, &this.tx);
+                        cx.notify();
+                    }))
+            }
+            Flow::Idle => label(
+                "account-start-login",
+                tr(language, "登录哔哩哔哩", "Sign In to Bilibili"),
+            )
+            .primary()
+            .disabled(self.login.checking || self.login.awaiting_code)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.login.start(&this.engine, &this.tx);
+                cx.notify();
+            })),
         };
         color
             .panel()
@@ -1603,17 +1863,25 @@ impl Player {
                             .flex_1()
                             .min_w_0()
                             .gap(px(4.))
-                            .child(heading("哔哩哔哩账号"))
+                            .child(heading(tr(language, "哔哩哔哩账号", "Bilibili Account")))
                             .child(muted(status, color).truncate()),
                     )
                     .child(div().flex_shrink_0().child(action)),
             )
             .when(matches!(self.login.flow, Flow::Starting), |panel| {
-                panel.child(muted("正在检查登录状态…", color))
+                panel.child(muted(
+                    tr(language, "正在检查登录状态…", "Checking sign-in status…"),
+                    color,
+                ))
             })
             .when(
                 matches!(self.login.flow, Flow::Idle) && self.login.awaiting_code,
-                |panel| panel.child(muted("正在结束扫码…", color)),
+                |panel| {
+                    panel.child(muted(
+                        tr(language, "正在结束扫码…", "Canceling QR sign-in…"),
+                        color,
+                    ))
+                },
             )
             .when_some(
                 match &self.login.flow {
@@ -1622,9 +1890,17 @@ impl Player {
                 },
                 |panel, attempt| {
                     let instruction = if attempt.scanned {
-                        "已扫码，请在手机上确认登录。"
+                        tr(
+                            language,
+                            "已扫码，请在手机上确认登录。",
+                            "Code scanned. Confirm sign-in on your phone.",
+                        )
                     } else {
-                        "打开哔哩哔哩 App，扫描二维码登录。"
+                        tr(
+                            language,
+                            "打开哔哩哔哩 App，扫描二维码登录。",
+                            "Scan the QR code with the Bilibili app to sign in.",
+                        )
                     };
                     panel.child(
                         column()
@@ -1635,34 +1911,35 @@ impl Player {
                     )
                 },
             )
-            .when_some(self.login.message.as_ref(), |panel, message| {
-                panel.child(muted(message.clone(), color))
+            .when_some(self.login.message.as_ref(), |panel, status| {
+                panel.child(muted(message(language, status).to_owned(), color))
             })
     }
 
     fn lan_settings(&self, color: Palette, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
         let host = &self.lan.status.host;
         color.panel().p(CARD_GUTTER).gap(px(12.))
-            .child(heading("局域网同步"))
-            .child(muted("电脑和手机连接同一个局域网后，可同步哔哩哔哩曲目的喜欢、歌单和播放列表。", color))
+            .child(heading(tr(language, "局域网同步", "Local Network Sync")))
+            .child(muted(tr(language, "电脑和手机连接同一个局域网后，可同步哔哩哔哩曲目的喜欢、歌单和播放列表。", "Connect your computer and phone to the same local network to sync liked Bilibili tracks, playlists, and the queue."), color))
             .when(host.running, |panel| {
-                panel.child(muted(format!("已开启 · {}", host.address.as_deref().unwrap_or_default()), color))
+                panel.child(muted(tr_format!(language, "已开启 · {}", "On · {}", host.address.as_deref().unwrap_or_default()), color))
                     .child(row().flex_wrap().gap(px(8.))
-                        .child(label("lan-invite", "生成配对码").disabled(self.lan.busy)
+                        .child(label("lan-invite", tr(language, "生成配对码", "Generate Pairing Code")).disabled(self.lan.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.request_lan(json!({"op":"lan_invite"}), cx))))
                         .when(host.pairing_code.is_some(), |actions| {
-                            actions.child(label("lan-copy", "复制配对码")
+                            actions.child(label("lan-copy", tr(language, "复制配对码", "Copy Pairing Code"))
                                 .on_click(cx.listener(|this, _, _, cx| this.copy_lan_code(cx))))
                         })
-                        .child(label("lan-stop", "关闭同步").disabled(self.lan.busy)
+                        .child(label("lan-stop", tr(language, "关闭同步", "Turn Off Sync")).disabled(self.lan.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.request_lan(json!({"op":"lan_stop"}), cx)))))
                     .when(host.pairing_code.is_some(), |panel| {
-                        panel.child(muted("配对码五分钟内有效，可配对一台手机。", color))
+                        panel.child(muted(tr(language, "配对码五分钟内有效，可配对一台手机。", "This code pairs one phone and expires in five minutes."), color))
                     })
             })
             .when(!host.running, |panel| {
                 panel.when(host.addresses.len() > 1, |panel| {
-                    panel.child(muted("选择手机所在网络的地址", color))
+                    panel.child(muted(tr(language, "选择手机所在网络的地址", "Choose the address on your phone’s network"), color))
                         .child(row().flex_wrap().gap(px(6.)).children(
                             host.addresses.iter().enumerate().map(|(index, address)| {
                                 let address = address.clone();
@@ -1674,22 +1951,22 @@ impl Player {
                                     }))
                             }),
                         ))
-                }).child(row().child(label("lan-start", "开启同步")
+                }).child(row().child(label("lan-start", tr(language, "开启同步", "Turn On Sync"))
                     .disabled(self.lan.busy || self.lan.selected_address.is_none())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.request_lan(json!({"op":"lan_start", "address": this.lan.selected_address}), cx);
                     }))))
                     .when(host.addresses.is_empty(), |panel| {
-                        panel.child(muted("连接 Wi-Fi 或有线网络后可以开启同步。", color))
+                        panel.child(muted(tr(language, "连接 Wi-Fi 或有线网络后可以开启同步。", "Connect to Wi-Fi or Ethernet to turn on sync."), color))
                     })
             })
             .when(!host.devices.is_empty(), |panel| {
-                panel.child(heading("已配对设备").text_size(px(14.)))
+                panel.child(heading(tr(language, "已配对设备", "Paired Devices")).text_size(px(14.)))
                     .children(host.devices.iter().enumerate().map(|(index, device)| {
                         let id = device.id.clone();
                         row().gap(px(8.)).justify_between()
                             .child(muted(device.name.clone(), color).min_w_0().truncate())
-                            .child(div().flex_shrink_0().child(label(("lan-forget", index), "解除配对")
+                            .child(div().flex_shrink_0().child(label(("lan-forget", index), tr(language, "解除配对", "Unpair"))
                                 .disabled(self.lan.busy).on_click(cx.listener(move |this, _, _, cx| {
                                     this.request_lan(json!({"op":"lan_forget", "device_id": id}), cx);
                                 }))))
@@ -1699,29 +1976,28 @@ impl Player {
                 let elapsed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default().as_secs().saturating_sub(last);
                 let status = match elapsed {
-                    0..60 => "上次同步于刚刚".into(),
-                    60..3600 => format!("上次同步于 {} 分钟前", elapsed / 60),
-                    3600..86400 => format!("上次同步于 {} 小时前", elapsed / 3600),
-                    _ => format!("上次同步于 {} 天前", elapsed / 86400),
+                    0..60 => tr(language, "上次同步于刚刚", "Last synced just now").into(),
+                    60..3600 => tr_format!(language, "上次同步于 {} 分钟前", "Last synced {} min ago", elapsed / 60),
+                    3600..86400 => tr_format!(language, "上次同步于 {} 小时前", "Last synced {} hr ago", elapsed / 3600),
+                    _ => tr_format!(language, "上次同步于 {} 天前", "Last synced {} d ago", elapsed / 86400),
                 };
                 panel.child(muted(status, color))
             })
-            .when_some(self.lan.message.as_ref(), |panel, message| panel.child(muted(message.clone(), color)))
+            .when_some(self.lan.message.as_ref(), |panel, status| panel.child(muted(message(language, status).to_owned(), color)))
     }
 
     fn settings(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let language = self.snapshot.ui_language;
         column()
             .gap(SECTION_GAP)
-            .child(self.account_settings(color, cx))
-            .child(self.lan_settings(color, cx))
             .child(
                 color
                     .panel()
                     .p(CARD_GUTTER)
                     .gap(px(10.))
-                    .child(heading("外观"))
+                    .child(heading(tr(language, "外观", "Appearance")))
                     .child(row().gap(px(5.)).children(
-                        [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")].map(
+                        [("system", tr(language, "跟随系统", "System")), ("light", tr(language, "浅色", "Light")), ("dark", tr(language, "深色", "Dark"))].map(
                             |(theme, name)| {
                                 label(theme, name)
                                     .selected(self.snapshot.theme == theme)
@@ -1731,86 +2007,79 @@ impl Player {
                             },
                         ),
                     ))
-                    .child(heading("主题色").text_size(px(14.)))
-                    .child(
-                        row().flex_wrap().gap(px(6.)).children(
-                            ThemeAccent::ALL
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, accent)| {
-                                    Button::new(("theme-accent", index))
+                    .child(self.theme_swatches(color, cx))
+                    .child(heading(tr(language, "界面语言", "Interface Language")).text_size(px(14.)))
+                    .child(row().gap(px(5.)).children(
+                        [("lang-zh", "简体中文", UiLanguage::ZhCn), ("lang-en", "English", UiLanguage::En)]
+                            .map(|(id, name, value)| {
+                                label(id, name)
+                                    .selected(language == value)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.change_ui_language(value, window, cx)
+                                    }))
+                            }),
+                    ))
+                    .when_some(self.font_picker.as_ref(), |panel, picker| {
+                        panel
+                            .child(heading(tr(language, "界面字体", "Interface Font")).text_size(px(14.)))
+                            .child(
+                                div().w(px(285.)).h(px(30.)).child(
+                                    Select::new(&picker.state)
                                         .small()
-                                        .ghost()
-                                        .selected(self.snapshot.theme_accent == accent)
-                                        .tooltip(accent.label())
-                                        .child(
-                                            row()
-                                                .gap(px(6.))
-                                                .child(
-                                                    div()
-                                                        .size(px(12.))
-                                                        .rounded_full()
-                                                        .bg(rgb(accent.rgb())),
-                                                )
-                                                .child(accent.label()),
-                                        )
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.change_theme_accent(accent, window, cx);
-                                        }))
-                                }),
-                        ),
-                    ),
+                                        .placeholder(font_picker::system_default(language))
+                                        .search_placeholder(tr(language, "搜索字体", "Search fonts"))
+                                        .empty(muted(tr(language, "未找到字体", "No matching fonts"), color).p(px(8.))),
+                                ),
+                            )
+                    }),
             )
             .child(
                 color
                     .panel()
                     .p(CARD_GUTTER)
                     .gap(px(10.))
-                    .child(heading("播放"))
+                    .child(heading(tr(language, "播放", "Playback")))
                     .child(
-                        row().gap(px(5.)).children(
-                            [
-                                PlayMode::Order,
-                                PlayMode::RepeatAll,
-                                PlayMode::RepeatOne,
-                                PlayMode::Shuffle,
-                            ]
-                            .map(|mode| {
-                                label(mode.label(), mode.label())
+                        row()
+                            .flex_wrap()
+                            .gap(px(5.))
+                            .children(PlayMode::ALL.into_iter().enumerate().map(|(index, mode)| {
+                                label(("play-mode", index), mode.label(language))
                                     .selected(self.snapshot.mode == mode)
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| {
                                             this.change_mode(mode, cx)
                                         }),
                                     )
-                            }),
-                        ),
+                            })),
                     )
-                    .child(muted("自动音质优先选择当前可用、设备能播放的音频。", color)),
+                    .child(muted(tr(language, "自动音质优先选择当前可用、设备能播放的音频。", "Auto quality picks the best available audio your device can play."), color)),
             )
+            .child(self.account_settings(color, cx))
+            .child(self.lan_settings(color, cx))
             .child(
                 color
                     .panel()
                     .p(CARD_GUTTER)
                     .gap(px(8.))
-                    .child(heading("关于 BiliMusic"))
+                    .child(heading(tr(language, "关于 BiliMusic", "About BiliMusic")))
                     .child(muted(
-                        format!("版本 {} · GPUI + Rust", env!("CARGO_PKG_VERSION")),
+                        tr_format!(language, "版本 {} · GPUI + Rust", "Version {} · GPUI + Rust", env!("CARGO_PKG_VERSION")),
                         color,
                     ))
-                    .child(muted("使用公开的 B 站内容或设备上的音频文件。", color))
-                    .child(muted("非 B 站官方产品，仅供个人学习和交流。", color))
+                    .child(muted(tr(language, "使用公开的 B 站内容或设备上的音频文件。", "Play public Bilibili videos or audio files on your device."), color))
+                    .child(muted(tr(language, "非 B 站官方产品，仅供个人学习和交流。", "An independent app for personal learning and sharing."), color))
                     .child(div().h(px(1.)).bg(color.divider()))
-                    .child(heading("支持创作"))
+                    .child(heading(tr(language, "支持创作", "Support Development")))
                     .child(muted(
-                        "如果 BiliMusic 对你有帮助，欢迎使用微信或支付宝扫码赞赏，支持后续开发。",
+                        tr(language, "如果 BiliMusic 对你有帮助，欢迎使用微信或支付宝扫码赞赏，支持后续开发。", "If you find BiliMusic helpful, scan a WeChat Pay or Alipay code to support development."),
                         color,
                     ))
                     .child(
                         row().items_start().flex_wrap().gap(px(14.)).children(
                             [
-                                ("微信", "support/wechat.jpg"),
-                                ("支付宝", "support/alipay.jpg"),
+                                (tr(language, "微信", "WeChat Pay"), "support/wechat.jpg"),
+                                (tr(language, "支付宝", "Alipay"), "support/alipay.jpg"),
                             ]
                             .map(|(name, path)| {
                                 column()
@@ -1832,6 +2101,60 @@ impl Player {
             .into_any_element()
     }
 
+    fn theme_swatches(&self, color: Palette, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
+        let accent_name =
+            |accent: ThemeAccent| tr(language, accent.label(), accent.english_label());
+        let selected = self.snapshot.theme_accent;
+        column()
+            .gap(px(5.))
+            .child(
+                row()
+                    .justify_between()
+                    .child(heading(tr(language, "界面主题", "Interface Theme")).text_size(px(14.)))
+                    .child(muted(accent_name(selected), color)),
+            )
+            .child(
+                row().flex_wrap().gap(px(6.)).children(
+                    ThemeAccent::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, accent)| {
+                            let name = accent_name(accent);
+                            Button::new(("theme-accent", index))
+                                .ghost()
+                                .compact()
+                                .rounded(px(8.))
+                                .w(px(60.))
+                                .h(px(62.))
+                                .selected(accent == selected)
+                                .tooltip(name)
+                                .child(
+                                    column()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(
+                                            div()
+                                                .size(px(34.))
+                                                .rounded(px(6.))
+                                                .border_1()
+                                                .border_color(if accent == ThemeAccent::Black {
+                                                    color.ink.opacity(0.48)
+                                                } else {
+                                                    color.edge.opacity(0.6)
+                                                })
+                                                .bg(rgb(accent.rgb())),
+                                        )
+                                        .child(div().text_size(px(11.)).child(name)),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.change_theme_accent(accent, window, cx);
+                                }))
+                        }),
+                ),
+            )
+    }
+
     fn track_row(
         &self,
         scope: &'static str,
@@ -1842,6 +2165,7 @@ impl Player {
         color: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let language = self.snapshot.ui_language;
         let play_track = track.clone();
         let id = SharedString::from(format!("{scope}-{index}-play"));
         let actions = self.track_actions(scope, index, track, context, cx);
@@ -1854,11 +2178,15 @@ impl Player {
             })
             .when(selected, |row| row.rounded(px(9.)).bg(color.tint))
             .child(cover(&track.cover_url, &track.title, ROW_COVER, color))
-            .child(track_labels(&track.title, &track.artist, color))
+            .child(track_labels(
+                &track.title,
+                track_artist(track, language),
+                color,
+            ))
             .child(timestamp(track.duration_ms, color))
             .child(
-                control(id, "bili/play.svg", "播放曲目").on_click(cx.listener(
-                    move |this, _, window, cx| {
+                control(id, "bili/play.svg", tr(language, "播放曲目", "Play Track")).on_click(
+                    cx.listener(move |this, _, window, cx| {
                         if let TrackContext::Playlist { id, .. } = context
                             && let Some(tracks) = this
                                 .snapshot
@@ -1877,8 +2205,8 @@ impl Player {
                         } else {
                             this.play_track(&play_track, window, cx);
                         }
-                    },
-                )),
+                    }),
+                ),
             )
             .child(actions)
             .into_any_element()
@@ -1892,6 +2220,7 @@ impl Player {
         context: TrackContext,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let language = self.snapshot.ui_language;
         let track = track.clone();
         let lists = self
             .snapshot
@@ -1903,46 +2232,47 @@ impl Player {
         let favorite = self.snapshot.is_favorite(&track);
         let queued = self.snapshot.has_queued(&track);
         let menu_action = menu_dispatcher(cx);
-        control(SharedString::from(format!("{scope}-{index}-more")), "bili/more.svg", "曲目操作")
+        control(SharedString::from(format!("{scope}-{index}-more")), "bili/more.svg", tr(language, "曲目操作", "Track Actions"))
             .dropdown_menu_with_anchor(Corner::TopRight, move |menu, _, _| {
                 let command = |title, request| menu_item(title, request, menu_action.clone());
                 let mut menu = menu
-                    .item(command("下一首播放", json!({"op":"play_next","track":track})))
-                    .item(command(if queued { "已在播放列表" } else { "加入播放列表" },
+                    .item(command(tr(language, "下一首播放", "Play Next"), json!({"op":"play_next","track":track})))
+                    .item(command(if queued { tr(language, "已在播放列表", "Already in Queue") } else { tr(language, "加入播放列表", "Add to Queue") },
                         json!({"op":"append","track":track})).disabled(queued))
-                    .item(command(if favorite { "移出喜欢" } else { "加入喜欢" }, json!({"op":"toggle_favorite","track":track})));
+                    .item(command(if favorite { tr(language, "移出喜欢", "Remove from Liked") } else { tr(language, "加入喜欢", "Add to Liked") }, json!({"op":"toggle_favorite","track":track})));
                 for (id, name) in &lists {
-                    menu = menu.item(menu_item(format!("加入「{name}」"), json!({
+                    menu = menu.item(menu_item(tr_format!(language, "加入「{name}」", "Add to “{name}”"), json!({
                         "op":"playlist_add","id":id,"track":track
                     }), menu_action.clone()));
                 }
                 match context {
                     TrackContext::Normal => {}
                     TrackContext::History => {
-                        menu = menu.separator().item(command("从历史移除",
+                        menu = menu.separator().item(command(tr(language, "从历史移除", "Remove from History"),
                             json!({"op":"history_remove","bvid":track.bvid,"cid":track.cid})));
                     }
                     TrackContext::Playlist { id, index, len } => {
-                        menu = menu.separator().item(command("从歌单移除",
+                        menu = menu.separator().item(command(tr(language, "从歌单移除", "Remove from Playlist"),
                             json!({"op":"playlist_remove","id":id,"bvid":track.bvid,"cid":track.cid})));
                         if index > 0 {
-                            menu = menu.item(command("上移",
+                            menu = menu.item(command(tr(language, "上移", "Move Up"),
                                 json!({"op":"playlist_move","id":id,"bvid":track.bvid,"cid":track.cid,"index":index-1})));
                         }
                         if index + 1 < len {
-                            menu = menu.item(command("下移",
+                            menu = menu.item(command(tr(language, "下移", "Move Down"),
                                 json!({"op":"playlist_move","id":id,"bvid":track.bvid,"cid":track.cid,"index":index+1})));
                         }
                     }
                 }
                 if track.local_path.is_none() {
-                    menu = menu.separator().link("在 B 站打开", format!("https://www.bilibili.com/video/{}/", track.bvid));
+                    menu = menu.separator().link(tr(language, "在 B 站打开", "Open on Bilibili"), format!("https://www.bilibili.com/video/{}/", track.bvid));
                 }
                 menu
             }).into_any_element()
     }
 
     fn queue(&self, color: Palette, wide: bool, cx: &mut Context<Self>) -> Div {
+        let language = self.snapshot.ui_language;
         let current = self.snapshot.current();
         let length = self.snapshot.queue.len();
         let current_index = self
@@ -1959,47 +2289,61 @@ impl Player {
             .p(px(12.))
             .gap(px(7.))
             .child(
-                row().justify_between().child(heading("播放列表")).child(
-                    row()
-                        .gap(px(4.))
-                        .when(length > 0, |row| {
-                            row.child(label("clear-queue", "清空").on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.change_selection(
-                                        json!({"op":"clear_queue"}),
-                                        false,
-                                        true,
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            )))
-                        })
-                        .child(
-                            control("queue-close", "icons/close.svg", "关闭播放列表").on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    if wide {
-                                        this.queue_open = false;
-                                    } else {
-                                        this.narrow_queue_open = false;
-                                    }
-                                    cx.notify();
-                                }),
+                row()
+                    .justify_between()
+                    .child(heading(tr(language, "播放列表", "Queue")))
+                    .child(
+                        row()
+                            .gap(px(4.))
+                            .when(length > 0, |row| {
+                                row.child(
+                                    label("clear-queue", tr(language, "清空", "Clear")).on_click(
+                                        cx.listener(|this, _, window, cx| {
+                                            this.change_selection(
+                                                json!({"op":"clear_queue"}),
+                                                false,
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                    ),
+                                )
+                            })
+                            .child(
+                                control(
+                                    "queue-close",
+                                    "icons/close.svg",
+                                    tr(language, "关闭播放列表", "Close Queue"),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        if wide {
+                                            this.queue_open = false;
+                                        } else {
+                                            this.narrow_queue_open = false;
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
                             ),
-                        ),
-                ),
+                    ),
             )
             .when_some(current, |panel, entry| {
-                panel
-                    .child(muted(
-                        if self.wants_play && self.play_state == Playback::Playing {
-                            "正在播放"
-                        } else {
-                            "当前曲目"
-                        },
-                        color,
-                    ))
-                    .child(self.queue_row(entry, current_index, length, true, color, cx))
+                panel.child(
+                    column()
+                        .id("queue-current")
+                        .gap(px(7.))
+                        .child(muted(
+                            if self.wants_play && self.play_state == Playback::Playing {
+                                tr(language, "正在播放", "Now Playing")
+                            } else {
+                                tr(language, "当前曲目", "Current Track")
+                            },
+                            color,
+                        ))
+                        .child(self.queue_row(entry, current_index, length, true, color, cx)),
+                )
             })
             .child(
                 column()
@@ -2009,10 +2353,22 @@ impl Player {
                     .overflow_y_scroll()
                     .gap(px(3.))
                     .when(length > usize::from(current_index.is_some()), |list| {
-                        list.child(muted("列表中的歌曲", color).py(px(4.)))
+                        list.child(
+                            muted(tr(language, "列表中的歌曲", "Queued Tracks"), color).py(px(4.)),
+                        )
                     })
                     .when(length == 0, |list| {
-                        list.child(muted("从搜索结果或歌单添加曲目。", color).py(px(13.)))
+                        list.child(
+                            muted(
+                                tr(
+                                    language,
+                                    "从搜索结果或歌单添加曲目。",
+                                    "Add tracks from search results or a playlist.",
+                                ),
+                                color,
+                            )
+                            .py(px(13.)),
+                        )
                     })
                     .children(
                         self.snapshot
@@ -2021,7 +2377,14 @@ impl Player {
                             .enumerate()
                             .filter(|(_, entry)| Some(entry.id) != self.snapshot.current_id)
                             .map(|(index, entry)| {
-                                self.queue_row(entry, Some(index), length, false, color, cx)
+                                self.queue_row(
+                                    entry,
+                                    Some(index),
+                                    length,
+                                    false,
+                                    color,
+                                    cx,
+                                )
                             }),
                     ),
             )
@@ -2036,6 +2399,7 @@ impl Player {
         color: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let language = self.snapshot.ui_language;
         let id = entry.id;
         let track = entry.track.clone();
         let queued = self.snapshot.has_queued(&track);
@@ -2054,7 +2418,11 @@ impl Player {
                 ROW_COVER,
                 color,
             ))
-            .child(track_labels(&entry.track.title, &entry.track.artist, color))
+            .child(track_labels(
+                &entry.track.title,
+                track_artist(&entry.track, language),
+                color,
+            ))
             .child(timestamp(entry.track.duration_ms, color))
             .child(if current {
                 row()
@@ -2065,28 +2433,32 @@ impl Player {
                     .child(ico("bili/equalizer.svg"))
                     .into_any_element()
             } else {
-                control(("play-queue", id as usize), "bili/play.svg", "播放曲目")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.change_selection(
-                            json!({"op":"select","id":id}),
-                            true,
-                            true,
-                            window,
-                            cx,
-                        );
-                    }))
-                    .into_any_element()
+                control(
+                    ("play-queue", id as usize),
+                    "bili/play.svg",
+                    tr(language, "播放曲目", "Play Track"),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.change_selection(json!({"op":"select","id":id}), true, true, window, cx);
+                }))
+                .into_any_element()
             })
             .child(
-                control(("queue-menu", id as usize), "bili/more.svg", "歌曲操作")
-                    .dropdown_menu_with_anchor(Corner::TopRight, move |mut menu, _, _| {
+                control(
+                    ("queue-menu", id as usize),
+                    "bili/more.svg",
+                    tr(language, "歌曲操作", "Track Actions"),
+                )
+                .dropdown_menu_with_anchor(
+                    Corner::TopRight,
+                    move |mut menu, _, _| {
                         let Some(index) = index else {
                             return menu.item(
                                 menu_item(
                                     if queued {
-                                        "已在播放列表"
+                                        tr(language, "已在播放列表", "Already in Queue")
                                     } else {
-                                        "加入播放列表"
+                                        tr(language, "加入播放列表", "Add to Queue")
                                     },
                                     json!({"op":"append","track":track}),
                                     dispatch.clone(),
@@ -2096,24 +2468,25 @@ impl Player {
                         };
                         if index > 0 {
                             menu = menu.item(menu_item(
-                                "上移",
+                                tr(language, "上移", "Move Up"),
                                 json!({"op":"move","id":id,"index":index-1}),
                                 dispatch.clone(),
                             ));
                         }
                         if index + 1 < len {
                             menu = menu.item(menu_item(
-                                "下移",
+                                tr(language, "下移", "Move Down"),
                                 json!({"op":"move","id":id,"index":index+1}),
                                 dispatch.clone(),
                             ));
                         }
                         menu.item(menu_item(
-                            "从播放列表移除",
+                            tr(language, "从播放列表移除", "Remove from Queue"),
                             json!({"op":"remove","id":id}),
                             dispatch.clone(),
                         ))
-                    }),
+                    },
+                ),
             )
             .into_any_element()
     }
@@ -2126,19 +2499,45 @@ impl Player {
         queue_open: bool,
         cx: &mut Context<Self>,
     ) -> Div {
+        let language = self.snapshot.ui_language;
         let current = self.snapshot.current().map(|entry| &entry.track);
         let current_title = current
-            .map_or("没有正在播放的曲目", |track| track.title.as_str())
+            .map_or(
+                tr(language, "没有正在播放的曲目", "No track playing"),
+                |track| track.title.as_str(),
+            )
             .to_owned();
         let subtitle = match self.play_state {
-            Playback::Loading => "正在加载音频…".into(),
-            Playback::Failed => "点击播放以重试".into(),
-            _ => current.map_or(String::new(), |track| track.artist.clone()),
+            Playback::Loading => tr(language, "正在加载音频…", "Loading audio…").into(),
+            Playback::Failed => tr(language, "点击播放以重试", "Press Play to retry").into(),
+            _ => current.map_or(String::new(), |track| {
+                track_artist(track, language).to_owned()
+            }),
         };
         let mode = self.snapshot.mode;
+        let mode_slot = px(if wide || language == UiLanguage::En {
+            98.
+        } else {
+            88.
+        });
+        let mode_picker = Button::new("playback-mode")
+            .ghost()
+            .small()
+            .compact()
+            .rounded(px(9.))
+            .w(mode_slot)
+            .text_size(px(12.))
+            .icon(ico(mode.icon()))
+            .label(mode.label(language))
+            .tooltip(tr(language, "切换播放模式", "Change Playback Mode"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.change_mode(this.snapshot.mode.next_in_dock(), cx);
+            }));
         let wants_play = self.wants_play;
         let quality = if self.quality.is_empty() {
-            "自动音质"
+            tr(language, "自动音质", "Auto Quality")
+        } else if current.is_some_and(|track| track.local_path.is_some()) {
+            tr(language, "本地文件", "Local File")
         } else {
             &self.quality
         };
@@ -2152,9 +2551,9 @@ impl Player {
                     "bili/heart.svg"
                 },
                 if liked {
-                    "移出喜欢"
+                    tr(language, "移出喜欢", "Remove from Liked")
                 } else {
-                    "加入喜欢"
+                    tr(language, "加入喜欢", "Add to Liked")
                 },
             )
             .selected(liked)
@@ -2186,9 +2585,9 @@ impl Player {
                             .rounded(px(9.))
                             .selected(self.lyrics_open)
                             .tooltip(if self.lyrics_open {
-                                "关闭歌词"
+                                tr(language, "关闭歌词", "Close Lyrics")
                             } else {
-                                "查看歌词"
+                                tr(language, "查看歌词", "Show Lyrics")
                             })
                             .child(cover(
                                 current.map_or("", |track| track.cover_url.as_str()),
@@ -2213,24 +2612,16 @@ impl Player {
                         row()
                             .justify_center()
                             .gap(px(if wide { 10. } else { 5. }))
+                            .child(div().w(mode_slot).flex_shrink_0())
                             .child(
-                                control("shuffle", "bili/shuffle.svg", "随机播放")
-                                    .selected(mode == PlayMode::Shuffle)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.change_mode(
-                                            if mode == PlayMode::Shuffle {
-                                                PlayMode::Order
-                                            } else {
-                                                PlayMode::Shuffle
-                                            },
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                control("previous", "bili/previous.svg", "上一首")
-                                    .disabled(current.is_none())
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                control(
+                                    "previous",
+                                    "bili/previous.svg",
+                                    tr(language, "上一首", "Previous Track"),
+                                )
+                                .disabled(current.is_none())
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
                                         this.change_selection(
                                             json!({"op":"previous"}),
                                             true,
@@ -2238,7 +2629,8 @@ impl Player {
                                             window,
                                             cx,
                                         );
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
                                 Button::new("play-pause")
@@ -2250,16 +2642,25 @@ impl Player {
                                     } else {
                                         "bili/play.svg"
                                     }))
-                                    .tooltip(if wants_play { "暂停" } else { "播放" })
+                                    .tooltip(if wants_play {
+                                        tr(language, "暂停", "Pause")
+                                    } else {
+                                        tr(language, "播放", "Play")
+                                    })
                                     .disabled(current.is_none() && self.snapshot.queue.is_empty())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_playback(window, cx)
                                     })),
                             )
                             .child(
-                                control("next", "bili/next.svg", "下一首")
-                                    .disabled(current.is_none())
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                control(
+                                    "next",
+                                    "bili/next.svg",
+                                    tr(language, "下一首", "Next Track"),
+                                )
+                                .disabled(current.is_none())
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
                                         this.change_selection(
                                             json!({"op":"next"}),
                                             true,
@@ -2267,21 +2668,10 @@ impl Player {
                                             window,
                                             cx,
                                         );
-                                    })),
-                            )
-                            .child(
-                                control(
-                                    "repeat",
-                                    "bili/repeat.svg",
-                                    format!("{} · 切换循环模式", mode.label()),
-                                )
-                                .selected(matches!(mode, PlayMode::RepeatAll | PlayMode::RepeatOne))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.change_mode(mode.toggle_repeat(), cx)
                                     },
                                 )),
-                            ),
+                            )
+                            .child(mode_picker),
                     )
                     .child(
                         row()
@@ -2304,47 +2694,82 @@ impl Player {
                     .flex_shrink_0()
                     .justify_end()
                     .gap(px(6.))
-                    .when(wide, |row| {
-                        row.child(
-                            div()
-                                .px(px(8.))
-                                .py(px(4.))
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(color.edge)
-                                .bg(color.tint.opacity(0.44))
-                                .text_size(px(11.))
-                                .text_color(color.teal)
-                                .line_clamp(1)
-                                .text_ellipsis()
-                                .child(quality.to_owned()),
-                        )
-                    })
-                    .child(ico("bili/volume.svg").text_color(color.teal))
-                    .child(Slider::new(&self.volume_slider).w(px(if wide { 54. } else { 46. })))
                     .child(
-                        control("queue-toggle", "bili/queue.svg", "播放列表")
-                            .selected(queue_open)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let was_showing_lyrics = this.lyrics_open;
-                                if was_showing_lyrics {
-                                    this.toggle_lyrics_view(cx);
-                                }
-                                if wide {
-                                    this.queue_open = was_showing_lyrics || !this.queue_open;
-                                } else {
-                                    this.narrow_queue_open =
-                                        was_showing_lyrics || !this.narrow_queue_open;
-                                }
-                                cx.notify();
-                            })),
+                        row()
+                            .relative()
+                            .w(px(if wide { 128. } else { 84. }))
+                            .flex_shrink_0()
+                            .gap(px(6.))
+                            .child(
+                                ico("bili/volume.svg")
+                                    .flex_shrink_0()
+                                    .text_color(color.teal),
+                            )
+                            .child(Slider::new(&self.volume_slider).flex_1().min_w_0())
+                            .child(
+                                muted(quality.to_owned(), color)
+                                    .absolute()
+                                    .top(px(28.))
+                                    .left_0()
+                                    .right_0()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_center(),
+                            )
+                            .when(self.volume_hint_until.is_some(), |control| {
+                                let volume = self.volume_slider.read(cx).value().start();
+                                control.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(29.))
+                                        .right_0()
+                                        .min_w(px(42.))
+                                        .px(px(6.))
+                                        .py(px(2.))
+                                        .rounded(px(7.))
+                                        .border_1()
+                                        .border_color(color.edge)
+                                        .bg(color.paper)
+                                        .shadow_sm()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(color.teal)
+                                        .text_center()
+                                        .child(format!("{volume:.0}%")),
+                                )
+                            }),
                     )
                     .child(
-                        control("mini-toggle", "bili/mini.svg", "迷你播放器")
-                            .with_size(px(28.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.switch_mini(window, cx);
-                            })),
+                        control(
+                            "queue-toggle",
+                            "bili/queue.svg",
+                            tr(language, "播放列表", "Queue"),
+                        )
+                        .selected(queue_open)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let was_showing_lyrics = this.lyrics_open;
+                            if was_showing_lyrics {
+                                this.toggle_lyrics_view(cx);
+                            }
+                            if wide {
+                                this.queue_open = was_showing_lyrics || !this.queue_open;
+                            } else {
+                                this.narrow_queue_open =
+                                    was_showing_lyrics || !this.narrow_queue_open;
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        control(
+                            "mini-toggle",
+                            "bili/mini.svg",
+                            tr(language, "迷你播放器", "Mini Player"),
+                        )
+                        .with_size(px(28.))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.switch_mini(window, cx);
+                        })),
                     ),
             )
     }
@@ -2356,13 +2781,18 @@ impl Player {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let language = self.snapshot.ui_language;
         let color = Palette::new(
             cx.theme().mode == ThemeMode::Dark,
             self.snapshot.theme_accent,
         );
         let current = self.snapshot.current().map(|entry| &entry.track);
-        let name = current.map_or("迷你播放器", |track| track.title.as_str());
-        let artist = current.map_or("请选择曲目", |track| track.artist.as_str());
+        let name = current.map_or(tr(language, "迷你播放器", "Mini Player"), |track| {
+            track.title.as_str()
+        });
+        let artist = current.map_or(tr(language, "请选择曲目", "Select a track"), |track| {
+            track_artist(track, language)
+        });
         let focused =
             self.mini.focus.as_ref().is_some_and(|focus| {
                 focus.contains_focused(window, cx) && !focus.is_focused(window)
@@ -2398,14 +2828,16 @@ impl Player {
                         actions
                             .when(current.is_some(), |actions| {
                                 actions.child(
-                                    control("mini-import", "bili/lyrics.svg", "导入歌词文件")
-                                        .with_size(px(25.))
-                                        .disabled(self.lyric_importing)
-                                        .on_click(
-                                            cx.listener(|player, _, _, cx| {
-                                                player.import_lyrics(cx)
-                                            }),
-                                        ),
+                                    control(
+                                        "mini-import",
+                                        "bili/lyrics.svg",
+                                        tr(language, "导入歌词文件", "Import Lyrics File"),
+                                    )
+                                    .with_size(px(25.))
+                                    .disabled(self.lyric_importing)
+                                    .on_click(
+                                        cx.listener(|player, _, _, cx| player.import_lyrics(cx)),
+                                    ),
                                 )
                             })
                             .when(mini::supports_pin(), |actions| {
@@ -2414,9 +2846,9 @@ impl Player {
                                         "mini-pin",
                                         "bili/pin.svg",
                                         if self.mini.pinned {
-                                            "取消置顶"
+                                            tr(language, "取消置顶", "Unpin Window")
                                         } else {
-                                            "窗口置顶"
+                                            tr(language, "窗口置顶", "Keep Window on Top")
                                         },
                                     )
                                     .with_size(px(25.))
@@ -2427,11 +2859,15 @@ impl Player {
                                 )
                             })
                             .child(
-                                control("mini-restore", "bili/restore.svg", "还原主窗口 · Esc")
-                                    .with_size(px(25.))
-                                    .on_click(cx.listener(|player, _, window, cx| {
-                                        player.switch_mini(window, cx)
-                                    })),
+                                control(
+                                    "mini-restore",
+                                    "bili/restore.svg",
+                                    tr(language, "还原主窗口 · Esc", "Restore Main Window · Esc"),
+                                )
+                                .with_size(px(25.))
+                                .on_click(cx.listener(
+                                    |player, _, window, cx| player.switch_mini(window, cx),
+                                )),
                             )
                     })
                     .child(
@@ -2445,7 +2881,11 @@ impl Player {
                             } else {
                                 "bili/play.svg"
                             }))
-                            .tooltip(if self.wants_play { "暂停" } else { "播放" })
+                            .tooltip(if self.wants_play {
+                                tr(language, "暂停", "Pause")
+                            } else {
+                                tr(language, "播放", "Play")
+                            })
                             .disabled(
                                 self.snapshot.current().is_none() && self.snapshot.queue.is_empty(),
                             )
@@ -2511,6 +2951,7 @@ impl Player {
     }
 
     fn mini_lyrics(&self, color: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let language = self.snapshot.ui_language;
         let panel = column()
             .flex_1()
             .min_h_0()
@@ -2522,10 +2963,14 @@ impl Player {
             .border_color(color.edge)
             .overflow_hidden();
 
-        if let Some(message) = &self.error {
+        if let Some(error) = &self.error {
             return panel
                 .justify_center()
-                .child(muted(message.clone(), color).text_center().line_clamp(2))
+                .child(
+                    muted(message(language, error).to_owned(), color)
+                        .text_center()
+                        .line_clamp(2),
+                )
                 .into_any_element();
         }
         match &self.lyrics {
@@ -2561,7 +3006,10 @@ impl Player {
                             .text_ellipsis()
                             .child(
                                 active
-                                    .map_or("等待歌词", |line| line.text.as_str())
+                                    .map_or(
+                                        tr(language, "等待歌词", "Waiting for lyrics"),
+                                        |line| line.text.as_str(),
+                                    )
                                     .to_owned(),
                             ),
                     )
@@ -2599,10 +3047,18 @@ impl Player {
             }
             state => {
                 let message = match state {
-                    LyricStatus::Loading => "正在查找歌词…",
-                    LyricStatus::Failed(message) => message,
-                    _ if self.snapshot.current_id.is_none() => "选择曲目后显示同步歌词",
-                    _ => "当前曲目暂无同步歌词",
+                    LyricStatus::Loading => tr(language, "正在查找歌词…", "Finding lyrics…"),
+                    LyricStatus::Failed(error) => message(language, error),
+                    _ if self.snapshot.current_id.is_none() => tr(
+                        language,
+                        "选择曲目后显示同步歌词",
+                        "Select a track to see synced lyrics",
+                    ),
+                    _ => tr(
+                        language,
+                        "当前曲目暂无同步歌词",
+                        "No synced lyrics for this track",
+                    ),
                 };
                 panel
                     .justify_center()
@@ -2613,11 +3069,12 @@ impl Player {
                             && !matches!(state, LyricStatus::Loading),
                         |this| {
                             this.child(
-                                label("mini-attach-lyrics", "导入歌词")
-                                    .disabled(self.lyric_importing)
-                                    .on_click(
-                                        cx.listener(|player, _, _, cx| player.import_lyrics(cx)),
-                                    ),
+                                label(
+                                    "mini-attach-lyrics",
+                                    tr(language, "导入歌词", "Import Lyrics"),
+                                )
+                                .disabled(self.lyric_importing)
+                                .on_click(cx.listener(|player, _, _, cx| player.import_lyrics(cx))),
                             )
                         },
                     )

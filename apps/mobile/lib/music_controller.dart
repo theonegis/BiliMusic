@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:signals_flutter/signals_flutter.dart';
 
+import 'ui_language.dart';
+
 part 'lan_sync_controller.dart';
 
 typedef Json = Map<String, Object?>;
@@ -77,6 +79,7 @@ class MusicSnapshot {
       mode = json['mode'] as String? ?? 'order',
       theme = json['theme'] as String? ?? 'system',
       themeAccent = json['theme_accent'] as String? ?? 'cyan',
+      uiLanguage = UiLanguage.fromId(json['ui_language']),
       history = records(json['history'], Track.fromJson),
       playlists = records(json['playlists'], Playlist.new);
 
@@ -88,6 +91,7 @@ class MusicSnapshot {
   final String mode;
   final String theme;
   final String themeAccent;
+  final UiLanguage uiLanguage;
   final List<Track> history;
   final List<Playlist> playlists;
 

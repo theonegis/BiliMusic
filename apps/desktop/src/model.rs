@@ -1,5 +1,6 @@
+use crate::ui_text::tr;
 pub(crate) use bilimusic_core::Track;
-use bilimusic_core::{Engine, ThemeAccent};
+use bilimusic_core::{Engine, ThemeAccent, UiLanguage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -29,21 +30,55 @@ pub(crate) enum PlayMode {
 }
 
 impl PlayMode {
-    pub fn label(self) -> &'static str {
+    pub(crate) const ALL: [Self; 4] =
+        [Self::Order, Self::RepeatAll, Self::RepeatOne, Self::Shuffle];
+
+    pub fn label(self, language: UiLanguage) -> &'static str {
         match self {
-            Self::Order => "顺序播放",
-            Self::RepeatAll => "列表循环",
-            Self::RepeatOne => "单曲循环",
-            Self::Shuffle => "随机播放",
+            Self::Order => tr(language, "顺序播放", "In Order"),
+            Self::RepeatAll => tr(language, "列表循环", "Repeat All"),
+            Self::RepeatOne => tr(language, "单曲循环", "Repeat One"),
+            Self::Shuffle => tr(language, "随机播放", "Shuffle"),
         }
     }
 
-    pub fn toggle_repeat(self) -> Self {
+    pub fn icon(self) -> &'static str {
         match self {
-            Self::RepeatAll => Self::RepeatOne,
-            Self::RepeatOne => Self::Order,
-            _ => Self::RepeatAll,
+            Self::Order => "bili/play-order.svg",
+            Self::RepeatAll => "bili/repeat.svg",
+            Self::RepeatOne => "bili/repeat-one.svg",
+            Self::Shuffle => "bili/shuffle.svg",
         }
+    }
+
+    pub fn next_in_dock(self) -> Self {
+        match self {
+            Self::Order | Self::Shuffle => Self::RepeatOne,
+            Self::RepeatOne => Self::RepeatAll,
+            Self::RepeatAll => Self::Shuffle,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dock_cycles_the_three_modes_and_accepts_a_saved_order_mode() {
+    let data = tempfile::tempdir().unwrap();
+    let engine = Engine::open(data.path()).unwrap();
+    let mut current = call::<Snapshot>(&engine, serde_json::json!({"op": "snapshot"}))
+        .unwrap()
+        .mode;
+    for expected in [
+        PlayMode::RepeatOne,
+        PlayMode::RepeatAll,
+        PlayMode::Shuffle,
+        PlayMode::RepeatOne,
+    ] {
+        let mode = current.next_in_dock();
+        let saved =
+            call::<Snapshot>(&engine, serde_json::json!({"op": "set_mode", "mode": mode})).unwrap();
+        assert_eq!(saved.mode, expected);
+        current = saved.mode;
     }
 }
 
@@ -60,6 +95,10 @@ pub(crate) struct Snapshot {
     pub theme: String,
     #[serde(default)]
     pub theme_accent: ThemeAccent,
+    #[serde(default)]
+    pub ui_language: UiLanguage,
+    #[serde(default)]
+    pub ui_font: Option<String>,
 }
 
 impl Snapshot {

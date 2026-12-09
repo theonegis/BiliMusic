@@ -4,6 +4,7 @@ mod auth;
 mod favorites;
 mod lan;
 mod lan_library;
+mod localization;
 pub mod lyrics;
 mod model;
 mod provider;
@@ -12,7 +13,8 @@ mod session;
 mod storage;
 
 pub use auth::AccountStore;
-pub use model::{ThemeAccent, Track};
+pub use localization::localize_message;
+pub use model::{ThemeAccent, Track, UiLanguage};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -147,9 +149,21 @@ impl Engine {
             .and_then(|request| self.dispatch(request));
         match response {
             Ok(data) => json!({ "ok": true, "data": data }),
-            Err(error) => json!({
-                "ok": false, "error": { "code": error.code(), "message": error.to_string() }
-            }),
+            Err(error) => {
+                let message = error.to_string();
+                let language = self
+                    .inner
+                    .storage
+                    .lock()
+                    .ok()
+                    .and_then(|storage| storage.snapshot().ok())
+                    .map_or_else(UiLanguage::default, |state| state.ui_language());
+                json!({
+                    "ok": false, "error": {
+                        "code": error.code(), "message": localize_message(&message, language)
+                    }
+                })
+            }
         }
         .to_string()
     }

@@ -75,128 +75,140 @@ Widget _sheetTitle(BuildContext context, String title, {Widget? action}) =>
       ),
     );
 
-Future<void> showQueue(
-  BuildContext context,
-  MusicController controller,
-) => _sheet(
-  context,
-  (_) => SignalBuilder(
-    builder: (context) {
-      final state = controller.snapshot.value;
-      final rows = state.queue.indexed
+Future<void> showQueue(BuildContext context, MusicController controller) =>
+    _sheet(
+      context,
+      (_) => SignalBuilder(
+        builder: (context) {
+          final state = controller.snapshot.value;
+          final rows = state.queue.indexed
           .where((item) => item.$2.id != state.currentId)
           .toList();
-      return Column(
-        children: [
-          _sheetTitle(
-            context,
-            '播放列表',
-            action: TextButton(
-              onPressed: state.queue.isEmpty
-                  ? null
-                  : () async {
-                      if (await _confirm(context, '清空播放列表？')) {
-                        await controller.command('clear_queue');
-                      }
-                    },
-              child: const Text('清空'),
-            ),
-          ),
-          if (state.current case final current?) ...[
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(start: 14, bottom: 4),
-                child: Text(
-                  controller.status.value == 'playing' ? '正在播放' : '当前曲目',
+          return Column(
+            children: [
+              _sheetTitle(
+                context,
+                context.tr('播放列表', 'Queue'),
+                action: TextButton(
+                  onPressed: state.queue.isEmpty
+                      ? null
+                      : () async {
+                          if (await _confirm(
+                            context,
+                            context.tr('清空播放列表？', 'Clear the queue?'),
+                          )) {
+                            await controller.command('clear_queue');
+                          }
+                        },
+                  child: Text(context.tr('清空', 'Clear')),
                 ),
               ),
-            ),
-            TrackRow(
-              current.track,
-              current: true,
-              onMore: () =>
-                  showTrackActions(context, controller, current.track),
-            ),
-          ],
-          if (state.queue.isEmpty)
-            const Padding(padding: EdgeInsets.all(20), child: Text('播放列表为空。'))
-          else if (rows.isNotEmpty) ...[
-            const Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Padding(
-                padding: EdgeInsetsDirectional.fromSTEB(14, 10, 0, 4),
-                child: Text('列表中的歌曲'),
-              ),
-            ),
-            Expanded(
-              child: ReorderableListView.builder(
-                buildDefaultDragHandles: false,
-                itemCount: rows.length,
-                onReorderItem: (from, to) => controller.command('move', {
-                  'id': rows[from].$2.id,
-                  'index': rows[to].$1,
-                }),
-                itemBuilder: (context, index) {
-                  final entry = rows[index].$2;
-                  return TrackRow(
-                    entry.track,
-                    key: ValueKey(entry.id),
-                    onTap: () => controller.command('select', {'id': entry.id}),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PopupMenuButton<String>(
-                          tooltip: '歌曲操作',
-                          onSelected: (action) => switch (action) {
-                            'remove' => controller.command('remove', {
-                              'id': entry.id,
-                            }),
-                            'up' => controller.command('move', {
-                              'id': entry.id,
-                              'index': rows[index - 1].$1,
-                            }),
-                            _ => controller.command('move', {
-                              'id': entry.id,
-                              'index': rows[index + 1].$1,
-                            }),
-                          },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: 'up',
-                              enabled: index > 0,
-                              child: const Text('上移'),
+              if (state.current case final current?) ...[
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: 14,
+                      bottom: 4,
+                    ),
+                    child: Text(
+                      controller.status.value == 'playing'
+                          ? context.tr('正在播放', 'Now playing')
+                          : context.tr('当前曲目', 'Current track'),
+                    ),
+                  ),
+                ),
+                TrackRow(
+                  current.track,
+                  current: true,
+                  onMore: () =>
+                      showTrackActions(context, controller, current.track),
+                ),
+              ],
+              if (state.queue.isEmpty)
+                Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text(context.tr('播放列表为空。', 'The queue is empty.')),
+                )
+              else if (rows.isNotEmpty) ...[
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(14, 10, 0, 4),
+                    child: Text(context.tr('列表中的歌曲', 'Tracks in the queue')),
+                  ),
+                ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    itemCount: rows.length,
+                    onReorderItem: (from, to) => controller.command('move', {
+                      'id': rows[from].$2.id,
+                      'index': rows[to].$1,
+                    }),
+                    itemBuilder: (context, index) {
+                      final entry = rows[index].$2;
+                      return TrackRow(
+                        entry.track,
+                        key: ValueKey(entry.id),
+                            onTap: () =>
+                            controller.command('select', {'id': entry.id}),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PopupMenuButton<String>(
+                              tooltip: context.tr('歌曲操作', 'Track actions'),
+                              onSelected: (action) => switch (action) {
+                                'remove' => controller.command('remove', {
+                                  'id': entry.id,
+                                }),
+                                'up' => controller.command('move', {
+                                  'id': entry.id,
+                                  'index': rows[index - 1].$1,
+                                }),
+                                _ => controller.command('move', {
+                                  'id': entry.id,
+                                  'index': rows[index + 1].$1,
+                                }),
+                              },
+                              itemBuilder: (context) => [
+                                PopupMenuItem(
+                                  value: 'up',
+                                  enabled: index > 0,
+                                  child: Text(context.tr('上移', 'Move up')),
+                                ),
+                                PopupMenuItem(
+                                  value: 'down',
+                                  enabled: index + 1 < rows.length,
+                                  child: Text(context.tr('下移', 'Move down')),
+                                ),
+                                PopupMenuItem(
+                                  value: 'remove',
+                                  child: Text(
+                                    context.tr('从播放列表移除', 'Remove from queue'),
+                                  ),
+                                ),
+                              ],
                             ),
-                            PopupMenuItem(
-                              value: 'down',
-                              enabled: index + 1 < rows.length,
-                              child: const Text('下移'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'remove',
-                              child: Text('从播放列表移除'),
+                            ReorderableDragStartListener(
+                              index: index,
+                              child: const Padding(
+                                padding: EdgeInsets.all(9),
+                                child: Icon(Icons.drag_handle_rounded),
+                              ),
                             ),
                           ],
                         ),
-                        ReorderableDragStartListener(
-                          index: index,
-                          child: const Padding(
-                            padding: EdgeInsets.all(9),
-                            child: Icon(Icons.drag_handle_rounded),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ],
-      );
-    },
-  ),
-);
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
 
 Future<void> showDetail(
   BuildContext context,
@@ -210,9 +222,14 @@ Future<void> showDetail(
       : detail.selectedIndex.clamp(0, tracks.length - 1);
   return Column(
     children: [
-      _sheetTitle(context, first?.title ?? '视频详情'),
+      _sheetTitle(context, first?.title ?? context.tr('视频详情', 'Video details')),
       if (first == null)
-        const Padding(padding: EdgeInsets.all(20), child: Text('这个视频没有可播放的分段。'))
+        Padding(
+          padding: EdgeInsets.all(20),
+          child: Text(
+            context.tr('这个视频没有可播放的分段。', 'This video has no playable parts.'),
+          ),
+        )
       else ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 9),
@@ -222,7 +239,7 @@ Future<void> showDetail(
               FilledButton.icon(
                 onPressed: () => controller.play(tracks[index]),
                 icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('播放'),
+                label: Text(context.tr('播放', 'Play')),
               ),
             ],
           ),
@@ -254,16 +271,20 @@ Future<void> showPlaylist(
       final list = controller.snapshot.value.playlists
           .where((item) => item.id == id)
           .firstOrNull;
-      if (list == null) return const Center(child: Text('该歌单已删除。'));
+      if (list == null) {
+        return Center(
+          child: Text(context.tr('该歌单已删除。', 'This playlist was deleted.')),
+        );
+      }
       return Column(
         children: [
           _sheetTitle(
             context,
-            list.name,
+            list.id == 1 ? context.tr('喜欢', 'Favorites') : list.name,
             action: id == 1
                 ? null
                 : PopupMenuButton<String>(
-                    tooltip: '歌单操作',
+                    tooltip: context.tr('歌单操作', 'Playlist actions'),
                     onSelected: (action) async {
                       if (action == 'rename') {
                         await _editPlaylist(
@@ -271,7 +292,13 @@ Future<void> showPlaylist(
                           controller,
                           playlist: list,
                         );
-                      } else if (await _confirm(context, '删除「${list.name}」？')) {
+                      } else if (await _confirm(
+                        context,
+                        context.tr(
+                          '删除「${list.name}」？',
+                          'Delete “${list.name}”?',
+                        ),
+                      )) {
                         if (await controller.command('delete_playlist', {
                               'id': id,
                             }) &&
@@ -280,16 +307,27 @@ Future<void> showPlaylist(
                         }
                       }
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'rename', child: Text('重命名')),
-                      PopupMenuItem(value: 'delete', child: Text('删除歌单')),
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'rename',
+                        child: Text(context.tr('重命名', 'Rename')),
+                      ),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text(context.tr('删除歌单', 'Delete playlist')),
+                      ),
                     ],
                   ),
           ),
           if (list.tracks.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(20),
-              child: Text('可从搜索结果或播放页添加曲目。'),
+              child: Text(
+                context.tr(
+                  '可从搜索结果或播放页添加曲目。',
+                  'Add tracks from search or Now playing.',
+                ),
+              ),
             )
           else
             Expanded(
@@ -316,25 +354,32 @@ Future<void> showPlaylist(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         PopupMenuButton<String>(
-                          tooltip: '歌单曲目操作',
+                          tooltip: context.tr(
+                            '歌单曲目操作',
+                            'Playlist track actions',
+                          ),
                           itemBuilder: (context) => [
-                            const PopupMenuItem(
+                            PopupMenuItem(
                               value: 'more',
-                              child: Text('播放操作'),
+                              child: Text(
+                                context.tr('播放操作', 'Playback actions'),
+                              ),
                             ),
                             PopupMenuItem(
                               value: 'up',
                               enabled: index > 0,
-                              child: const Text('上移'),
+                              child: Text(context.tr('上移', 'Move up')),
                             ),
                             PopupMenuItem(
                               value: 'down',
                               enabled: index + 1 < list.tracks.length,
-                              child: const Text('下移'),
+                              child: Text(context.tr('下移', 'Move down')),
                             ),
-                            const PopupMenuItem(
+                            PopupMenuItem(
                               value: 'remove',
-                              child: Text('移出歌单'),
+                              child: Text(
+                                context.tr('移出歌单', 'Remove from playlist'),
+                              ),
                             ),
                           ],
                           onSelected: (action) async {
@@ -391,22 +436,25 @@ Future<void> showHistory(BuildContext context, MusicController controller) =>
             children: [
               _sheetTitle(
                 context,
-                '播放历史',
+                context.tr('播放历史', 'Listening history'),
                 action: TextButton(
                   onPressed: history.isEmpty
                       ? null
                       : () async {
-                          if (await _confirm(context, '清空播放历史？')) {
+                          if (await _confirm(
+                            context,
+                            context.tr('清空播放历史？', 'Clear listening history?'),
+                          )) {
                             await controller.command('clear_history');
                           }
                         },
-                  child: const Text('清空'),
+                  child: Text(context.tr('清空', 'Clear')),
                 ),
               ),
               if (history.isEmpty)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.all(20),
-                  child: Text('暂无播放记录。'),
+                  child: Text(context.tr('暂无播放记录。', 'No listening history.')),
                 )
               else
                 Expanded(
@@ -450,16 +498,36 @@ Future<void> showTrackActions(
         children: [
           _sheetTitle(context, track.title),
           for (final option in [
-            ('play_next', '下一首播放', Icons.playlist_play_rounded),
-            ('append', queued ? '已在播放列表' : '加入播放列表', Icons.queue_music_rounded),
-            ('playlist', '加入歌单', Icons.library_music_outlined),
+            (
+              'play_next',
+              context.tr('下一首播放', 'Play next'),
+              Icons.playlist_play_rounded,
+            ),
+            (
+              'append',
+              queued
+                  ? context.tr('已在播放列表', 'Already in queue')
+                  : context.tr('加入播放列表', 'Add to queue'),
+              Icons.queue_music_rounded,
+            ),
+            (
+              'playlist',
+              context.tr('加入歌单', 'Add to playlist'),
+              Icons.library_music_outlined,
+            ),
             (
               'toggle_favorite',
-              controller.snapshot.value.favorite(track) ? '移出喜欢' : '加入喜欢',
+              controller.snapshot.value.favorite(track)
+                  ? context.tr('移出喜欢', 'Remove from favorites')
+                  : context.tr('加入喜欢', 'Add to favorites'),
               Icons.favorite_outline_rounded,
             ),
             if (canRemoveHistory)
-              ('history_remove', '移出播放历史', Icons.delete_outline_rounded),
+              (
+                'history_remove',
+                context.tr('移出播放历史', 'Remove from listening history'),
+                Icons.delete_outline_rounded,
+              ),
           ])
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 20),
@@ -481,12 +549,14 @@ Future<void> showTrackActions(
         child: ListView(
           shrinkWrap: true,
           children: [
-            _sheetTitle(context, '加入歌单'),
+            _sheetTitle(context, context.tr('加入歌单', 'Add to playlist')),
             for (final list in controller.snapshot.value.playlists)
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20),
                 leading: const _IconTile(Icons.library_music_outlined),
-                title: Text(list.name),
+                title: Text(
+                  list.id == 1 ? context.tr('喜欢', 'Favorites') : list.name,
+                ),
                 onTap: () => Navigator.pop(context, list.id),
               ),
           ],
@@ -511,11 +581,11 @@ Future<bool> _confirm(BuildContext context, String title) async =>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(context.tr('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('确认'),
+            child: Text(context.tr('确认', 'Confirm')),
           ),
         ],
       ),
@@ -550,12 +620,18 @@ class _PlaylistEditor extends HookWidget {
       () => field.text.trim().isNotEmpty,
     );
     return AlertDialog(
-      title: Text(previous == null ? '新建歌单' : '重命名歌单'),
+      title: Text(
+        previous == null
+            ? context.tr('新建歌单', 'New playlist')
+            : context.tr('重命名歌单', 'Rename playlist'),
+      ),
       content: TextField(
         autofocus: true,
         controller: field,
         maxLength: 80,
-        decoration: const InputDecoration(labelText: '歌单名称'),
+        decoration: InputDecoration(
+          labelText: context.tr('歌单名称', 'Playlist name'),
+        ),
         onSubmitted: (value) {
           if (value.trim().isNotEmpty) Navigator.pop(context, value.trim());
         },
@@ -563,13 +639,13 @@ class _PlaylistEditor extends HookWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(context.tr('取消', 'Cancel')),
         ),
         FilledButton(
           onPressed: canSave
               ? () => Navigator.pop(context, field.text.trim())
               : null,
-          child: const Text('保存'),
+          child: Text(context.tr('保存', 'Save')),
         ),
       ],
     );

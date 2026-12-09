@@ -107,6 +107,14 @@ pub(crate) enum Theme {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum UiLanguage {
+    #[default]
+    ZhCn,
+    En,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum ThemeAccent {
     Red,
     Orange,
@@ -135,15 +143,29 @@ impl ThemeAccent {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Red => "暖红",
-            Self::Orange => "橙",
-            Self::Yellow => "黄",
-            Self::Green => "绿",
-            Self::Cyan => "极光青",
-            Self::Blue => "蓝",
-            Self::Purple => "紫",
-            Self::Violet => "堇紫",
-            Self::Black => "墨",
+            Self::Red => "红色",
+            Self::Orange => "橙色",
+            Self::Yellow => "黄色",
+            Self::Green => "绿色",
+            Self::Cyan => "青色",
+            Self::Blue => "蓝色",
+            Self::Purple => "紫色",
+            Self::Violet => "紫罗兰",
+            Self::Black => "黑色",
+        }
+    }
+
+    pub fn english_label(self) -> &'static str {
+        match self {
+            Self::Red => "Red",
+            Self::Orange => "Orange",
+            Self::Yellow => "Yellow",
+            Self::Green => "Green",
+            Self::Cyan => "Teal",
+            Self::Blue => "Blue",
+            Self::Purple => "Purple",
+            Self::Violet => "Violet",
+            Self::Black => "Black",
         }
     }
 
@@ -157,7 +179,7 @@ impl ThemeAccent {
             Self::Blue => 0x4e86d8,
             Self::Purple => 0x706bdd,
             Self::Violet => 0x9a67cd,
-            Self::Black => 0x22232c,
+            Self::Black => 0x112831,
         }
     }
 }
@@ -307,6 +329,12 @@ pub(crate) enum Request {
     },
     SetThemeAccent {
         accent: ThemeAccent,
+    },
+    SetUiLanguage {
+        language: UiLanguage,
+    },
+    SetUiFont {
+        family: Option<String>,
     },
     CreatePlaylist {
         name: String,

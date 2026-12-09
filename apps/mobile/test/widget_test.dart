@@ -47,6 +47,7 @@ class FakeGateway implements MobileGateway {
         'lyrics': {
           'lines': [
             {'time_ms': 100000, 'text': '这一行跟随播放进度'},
+            {'time_ms': 105000, 'text': '午後的陽光', 'simplified_text': '午后的阳光'},
           ],
         },
       };
@@ -225,6 +226,40 @@ void main() {
     await tester.tap(find.byTooltip('播放'));
     expect(gateway.requests.map((item) => item['op']), contains('play'));
   });
+
+  testWidgets(
+    'switches lyric text with the UI language using the same loaded lyrics',
+    (tester) async {
+      final gateway = FakeGateway(
+        snapshot: {
+          'queue': [
+            {'id': 7, 'track': coast},
+          ],
+          'current_id': 7,
+          'position_ms': 102000,
+        },
+      );
+      final controller = MusicController(gateway);
+      await tester.pumpWidget(BiliMusicApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('打开正在播放'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('午后的阳光'), findsOneWidget);
+      expect(find.text('这一行跟随播放进度'), findsOneWidget);
+
+      await controller.command('set_ui_language', {'language': 'en'});
+      await tester.pumpAndSettle();
+
+      expect(find.text('午後的陽光'), findsOneWidget);
+      expect(find.text('午后的阳光'), findsNothing);
+      expect(find.text('这一行跟随播放进度'), findsOneWidget);
+      expect(
+        gateway.requests.where((item) => item['op'] == 'lyrics'),
+        hasLength(1),
+      );
+    },
+  );
 
   testWidgets(
     'switches lyrics and video without changing the playback session',

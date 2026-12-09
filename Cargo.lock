@@ -537,6 +537,7 @@ dependencies = [
  "base64 0.22.1",
  "if-addrs",
  "md-5",
+ "opencc-fmmseg",
  "qrcode",
  "rand 0.9.5",
  "rcgen",
@@ -1864,7 +1865,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb29d0be702adf92c645d9b2f93472906ba83d400e59f98adb3770ce5c18c2f6"
 dependencies = [
  "bit_field",
- "half",
+ "half 2.7.1",
  "lebe",
  "miniz_oxide 0.8.9",
  "multiversion",
@@ -2742,6 +2743,12 @@ dependencies = [
  "tokio-util",
  "tracing",
 ]
+
+[[package]]
+name = "half"
+version = "1.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b43ede17f21864e81be2fa654110bf1e793774238d86ef8555c37e6519c0403"
 
 [[package]]
 name = "half"
@@ -3884,7 +3891,7 @@ dependencies = [
  "bitflags 2.13.2",
  "cfg_aliases",
  "codespan-reporting",
- "half",
+ "half 2.7.1",
  "hashbrown 0.15.5",
  "hexf-parse",
  "indexmap",
@@ -4402,6 +4409,18 @@ checksum = "8d8c8b8e725ad26404d6896eb2f064294a0a7b4f1d9120210d85544684c4ca95"
 dependencies = [
  "is-wsl",
  "libc",
+]
+
+[[package]]
+name = "opencc-fmmseg"
+version = "0.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb2abb131e6077859529b51b30d989b98356da072d9d3386e74739bead48ac4d"
+dependencies = [
+ "rayon",
+ "regex",
+ "serde",
+ "serde_cbor",
 ]
 
 [[package]]
@@ -5699,6 +5718,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_cbor"
+version = "0.11.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bef2ebfde456fb76bbcf9f59315333decc4fda0b2b44b420243c11e0f5ec1f5"
+dependencies = [
+ "half 1.8.3",
+ "serde",
+]
+
+[[package]]
 name = "serde_core"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6588,7 +6617,7 @@ checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
 dependencies = [
  "fax",
  "flate2",
- "half",
+ "half 2.7.1",
  "quick-error",
  "weezl",
  "zune-jpeg",

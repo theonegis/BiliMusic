@@ -109,6 +109,91 @@ impl Palette {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[allow(unexpected_cfgs)]
+pub(super) fn lyric_motion_enabled() -> bool {
+    use objc::{
+        class, msg_send,
+        runtime::{BOOL, NO, Object},
+        sel, sel_impl,
+    };
+
+    // This preference is queried on the AppKit thread with the rest of the view.
+    unsafe {
+        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let reduced: BOOL = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+        reduced == NO
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn lyric_motion_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+
+    let mut enabled = 0_i32;
+    // SPI_GETCLIENTAREAANIMATION writes a Win32 BOOL.
+    let read_preference = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            std::ptr::from_mut(&mut enabled).cast(),
+            0,
+        )
+    };
+    read_preference != 0 && enabled != 0
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(super) fn lyric_motion_enabled() -> bool {
+    true
+}
+
+fn lyric_ambient(color: Palette, dark: bool, moving: bool) -> impl IntoElement {
+    static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let drift = if moving {
+        let elapsed = CLOCK.get_or_init(Instant::now).elapsed();
+        (elapsed.as_secs_f64() * std::f64::consts::TAU / 32.).sin() as f32
+    } else {
+        0.
+    };
+    let tint = color.tint.opacity(if dark { 0.50 } else { 0.56 });
+    let sunlight = Hsla::from(rgb(if dark { 0xffc179 } else { 0xffcd8e })).opacity(if dark {
+        0.19
+    } else {
+        0.47
+    });
+    let shade = color.shadow;
+
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            for gradient in [
+                linear_gradient(
+                    150.,
+                    linear_color_stop(tint, 0.),
+                    linear_color_stop(tint.opacity(0.), 0.84),
+                ),
+                linear_gradient(
+                    246. + 3. * drift,
+                    linear_color_stop(sunlight, 0.05 + 0.04 * drift),
+                    linear_color_stop(sunlight.opacity(0.), 0.66 + 0.04 * drift),
+                ),
+                linear_gradient(
+                    30. - 3. * drift,
+                    linear_color_stop(shade, 0.12),
+                    linear_color_stop(shade.opacity(0.), 0.64 - 0.03 * drift),
+                ),
+            ] {
+                window.paint_quad(fill(bounds, gradient));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 pub(crate) fn apply_component_theme(dark: bool, accent: ThemeAccent, cx: &mut App) {
     let color = Palette::new(dark, accent);
     let theme = Theme::global_mut(cx);
@@ -433,7 +518,7 @@ impl Player {
                 ))
             })
             .when(self.lyrics_open, |view| {
-                view.child(self.full_lyrics(color, gutter, cx))
+                view.child(self.full_lyrics(color, gutter, short, window, cx))
             })
             .when(!self.lyrics_open, |view| {
                 view.child(
@@ -547,8 +632,20 @@ impl Player {
             .child(self.dock(color, wide, gutter, queue_visible, cx))
     }
 
-    fn full_lyrics(&self, color: Palette, gutter: Pixels, cx: &mut Context<Self>) -> Div {
+    fn full_lyrics(
+        &self,
+        color: Palette,
+        gutter: Pixels,
+        short: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let language = self.snapshot.ui_language;
+        let dark = cx.theme().mode == ThemeMode::Dark;
+        let color = Palette {
+            muted: color.muted.blend(color.ink.opacity(0.36)),
+            ..color
+        };
         let track = self.snapshot.current().map(|entry| &entry.track);
         let metadata = track.map_or(
             tr(
@@ -563,14 +660,26 @@ impl Player {
         } else {
             tr(language, "导入歌词", "Import Lyrics")
         };
-        let mut lyrics_page = column()
+        let lyrics_page = column()
+            .relative()
             .flex_1()
             .min_h_0()
             .px(gutter)
             .py(px(16.))
-            .gap(px(12.))
+            .gap(px(14.))
+            .when(!self.video.enabled, |view| {
+                view.child(lyric_ambient(
+                    color,
+                    dark,
+                    self.wants_play
+                        && self.play_state == Playback::Playing
+                        && window.is_window_active()
+                        && lyric_motion_enabled(),
+                ))
+            })
             .child(
                 row()
+                    .flex_shrink_0()
                     .gap(px(10.))
                     .child(
                         control("lyrics-back", "icons/arrow-left.svg", tr(language, "返回", "Back"))
@@ -616,12 +725,15 @@ impl Player {
                 view.child(self.error_bar(message, color, cx))
             });
 
-        let panel = color.panel().flex_1().min_h_0().overflow_hidden();
         if self.video.enabled {
             let image = self.video.image.as_ref();
             let error = self.video.error.as_ref();
             return lyrics_page.child(
-                panel
+                color
+                    .panel()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
                     .bg(rgb(0x090e12))
                     .items_center()
                     .justify_center()
@@ -656,10 +768,16 @@ impl Player {
                     }),
             );
         }
+        let panel = column().flex_1().min_h_0().overflow_hidden();
         let content = match &self.lyrics {
             LyricStatus::Ready(lyrics) => {
                 let player = cx.entity();
                 let active = lyrics.active(self.position);
+                let (row_height, active_size, active_line_height) = if short {
+                    (px(64.), px(25.), px(30.))
+                } else {
+                    (px(76.), px(29.), px(34.))
+                };
                 panel.child(
                     uniform_list("full-lyrics-lines", lyrics.len(), move |range, _, cx| {
                         let LyricStatus::Ready(lyrics) = &player.read(cx).lyrics else {
@@ -669,30 +787,40 @@ impl Player {
                             .filter_map(|index| {
                                 lyrics.line(index).map(|line| {
                                     let current = Some(index) == active;
-                                    row().h(px(61.)).justify_center().px(px(12.)).child(
-                                        div()
-                                            .w_full()
-                                            .max_w(px(880.))
-                                            .px(px(12.))
-                                            .py(px(3.))
-                                            .rounded(px(9.))
-                                            .text_center()
-                                            .text_size(px(if current { 23. } else { 18. }))
-                                            .line_height(px(if current { 27. } else { 23. }))
-                                            .line_clamp(2)
-                                            .font_weight(if current {
-                                                FontWeight::BOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .text_color(if current {
-                                                color.teal
-                                            } else {
-                                                color.muted
-                                            })
-                                            .when(current, |line| line.bg(color.tint.opacity(0.55)))
-                                            .child(line.text.clone()),
-                                    )
+                                    row()
+                                        .w_full()
+                                        .h(row_height)
+                                        .justify_center()
+                                        .px(gutter)
+                                        .child(
+                                            column()
+                                                .w_full()
+                                                .min_w_0()
+                                                .max_w(px(820.))
+                                                .text_center()
+                                                .text_size(if current {
+                                                    active_size
+                                                } else {
+                                                    px(18.)
+                                                })
+                                                .line_height(if current {
+                                                    active_line_height
+                                                } else {
+                                                    px(24.)
+                                                })
+                                                .line_clamp(2)
+                                                .font_weight(if current {
+                                                    FontWeight::SEMIBOLD
+                                                } else {
+                                                    FontWeight::NORMAL
+                                                })
+                                                .text_color(if current {
+                                                    color.ink
+                                                } else {
+                                                    color.muted
+                                                })
+                                                .child(line.display_text(language).to_owned()),
+                                        )
                                 })
                             })
                             .collect()
@@ -741,8 +869,7 @@ impl Player {
                     )
             }
         };
-        lyrics_page = lyrics_page.child(content);
-        lyrics_page
+        lyrics_page.child(content)
     }
 
     fn search_bar(&self, color: Palette, cx: &mut Context<Self>) -> Div {
@@ -2987,7 +3114,9 @@ impl Player {
                     .gap(px(1.))
                     .child(
                         muted(
-                            before.map_or("", |line| line.text.as_str()).to_owned(),
+                            before
+                                .map_or("", |line| line.display_text(language))
+                                .to_owned(),
                             color,
                         )
                         .text_center()
@@ -3008,14 +3137,16 @@ impl Player {
                                 active
                                     .map_or(
                                         tr(language, "等待歌词", "Waiting for lyrics"),
-                                        |line| line.text.as_str(),
+                                        |line| line.display_text(language),
                                     )
                                     .to_owned(),
                             ),
                     )
                     .child(
                         muted(
-                            upcoming.map_or("", |line| line.text.as_str()).to_owned(),
+                            upcoming
+                                .map_or("", |line| line.display_text(language))
+                                .to_owned(),
                             color,
                         )
                         .text_center()

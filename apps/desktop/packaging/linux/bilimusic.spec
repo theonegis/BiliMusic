@@ -17,6 +17,7 @@ install -D -m 0644 %{staged_tree}/usr/share/doc/bilimusic/copyright %{buildroot}
 install -m 0644 %{staged_tree}/usr/share/doc/bilimusic/xattr-LICENSE-APACHE %{buildroot}%{_licensedir}/%{name}/
 install -m 0644 %{staged_tree}/usr/share/doc/bilimusic/xattr-LICENSE-MIT %{buildroot}%{_licensedir}/%{name}/
 install -m 0644 %{staged_tree}/usr/share/doc/bilimusic/VIDEO-LICENSES.txt %{buildroot}%{_licensedir}/%{name}/
+install -m 0644 %{staged_tree}/usr/share/doc/bilimusic/LYRIC-CONVERSION-LICENSES.txt %{buildroot}%{_licensedir}/%{name}/
 rm -rf %{buildroot}/usr/share/doc/bilimusic
 
 %files
@@ -24,6 +25,7 @@ rm -rf %{buildroot}/usr/share/doc/bilimusic
 %license %{_licensedir}/%{name}/xattr-LICENSE-APACHE
 %license %{_licensedir}/%{name}/xattr-LICENSE-MIT
 %license %{_licensedir}/%{name}/VIDEO-LICENSES.txt
+%license %{_licensedir}/%{name}/LYRIC-CONVERSION-LICENSES.txt
 %{_bindir}/bilimusic-desktop
 %{_datadir}/applications/BiliMusic.desktop
 %{_datadir}/icons/hicolor/*/apps/BiliMusic.png

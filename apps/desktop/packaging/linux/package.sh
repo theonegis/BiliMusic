@@ -23,6 +23,7 @@ root="$scratch/staging"
 DESTDIR="$root" sh "$packaging_dir/install.sh" "$binary" /usr
 install -D -m 0644 "$license" "$root/usr/share/doc/bilimusic/copyright"
 install -m 0644 "$packaging_dir/../licenses/VIDEO-LICENSES.txt" "$root/usr/share/doc/bilimusic/VIDEO-LICENSES.txt"
+install -m 0644 "$packaging_dir/../../../mobile/assets/licenses/LYRIC-CONVERSION-LICENSES.txt" "$root/usr/share/doc/bilimusic/LYRIC-CONVERSION-LICENSES.txt"
 for notice in LICENSE-APACHE LICENSE-MIT; do
     install -m 0644 "$packaging_dir/../../../../crates/vendor/xattr/$notice" "$root/usr/share/doc/bilimusic/xattr-$notice"
 done

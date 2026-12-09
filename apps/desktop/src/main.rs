@@ -1143,6 +1143,16 @@ impl Player {
         if self.video.enabled && self.video.poll(self.video_position(), window, cx) {
             cx.notify();
         }
+        if self.lyrics_open
+            && !self.video.enabled
+            && !self.mini.active()
+            && self.wants_play
+            && self.play_state == Playback::Playing
+            && window.is_window_active()
+            && views::lyric_motion_enabled()
+        {
+            cx.notify();
+        }
         self.follow_lyrics(cx);
         self.flush(false);
     }

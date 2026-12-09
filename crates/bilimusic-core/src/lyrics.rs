@@ -1,10 +1,15 @@
+use crate::UiLanguage;
 use crate::model::Track;
+use opencc_fmmseg::OpenCC;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 mod online;
@@ -15,6 +20,17 @@ const FILE_LIMIT: u64 = 1024 * 1024;
 pub struct Line {
     pub time_ms: i64,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    simplified_text: Option<String>,
+}
+
+impl Line {
+    pub fn display_text(&self, language: UiLanguage) -> &str {
+        match language {
+            UiLanguage::ZhCn => self.simplified_text.as_deref().unwrap_or(&self.text),
+            UiLanguage::En => &self.text,
+        }
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -26,6 +42,29 @@ pub struct Lyrics {
 pub type TrackKey = (String, i64);
 
 impl Lyrics {
+    fn with_simplified_text(mut self) -> Self {
+        // Kana in the lyrics identifies Japanese writing, including its kanji-only lines.
+        if self.lines.iter().any(|line| {
+            line.text.chars().any(|character| {
+                matches!(character, '\u{3041}'..='\u{30fa}' | '\u{31f0}'..='\u{31ff}' | '\u{ff66}'..='\u{ff9f}')
+            })
+        }) {
+            return self;
+        }
+        static CONVERTER: OnceLock<OpenCC> = OnceLock::new();
+        for line in &mut self.lines {
+            if line.text.chars().any(|character| {
+                matches!(character, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
+            }) {
+                let text = CONVERTER.get_or_init(OpenCC::new).t2s(&line.text, false);
+                if text != line.text {
+                    line.simplified_text = Some(text);
+                }
+            }
+        }
+        self
+    }
+
     pub fn active(&self, position: i64) -> Option<usize> {
         self.lines
             .partition_point(|line| line.time_ms <= position)
@@ -81,6 +120,7 @@ pub fn find(
     is_current: impl Fn() -> bool,
 ) -> Result<Option<Lyrics>, String> {
     find_with(root, track, || online::search(track, &is_current))
+        .map(|lyrics| lyrics.map(Lyrics::with_simplified_text))
 }
 
 fn find_with(
@@ -121,7 +161,7 @@ pub fn attach(root: &Path, track: &Track, path: &Path) -> Result<Lyrics, String>
     let text = read_optional(path)?.ok_or("找不到选中的歌词文件。")?;
     let lyrics = parse(&text)?;
     save(&stored_file(root, track), &text)?;
-    Ok(lyrics)
+    Ok(lyrics.with_simplified_text())
 }
 
 fn save(path: &Path, text: &str) -> Result<(), String> {
@@ -218,6 +258,7 @@ fn parse(source: &str) -> Result<Lyrics, String> {
             lines.push(Line {
                 time_ms,
                 text: text.trim().to_owned(),
+                simplified_text: None,
             });
         }
     }
@@ -317,6 +358,53 @@ mod tests {
     fn malformed_or_untimed_lyrics_are_rejected() {
         assert!(parse("[ar:例]\n只有歌词，缺少时间\n[12:60.05]错误").is_err());
     }
+
+    #[test]
+    fn cached_lyrics_offer_both_scripts_with_the_original_timestamps() {
+        let fixture = Fixture::new();
+        let track = Track {
+            bvid: "BV1GJ411x7h7".into(),
+            cid: 1,
+            title: "Example".into(),
+            artist: String::new(),
+            cover_url: String::new(),
+            duration_ms: 60_000,
+            local_path: None,
+        };
+        let original = "[00:04.20]我欲乘風歸去\n[00:05.50]高處不勝寒\n[00:07]Hello";
+        let cache = stored_file(&fixture.0.join("lyrics").join("lrclib"), &track);
+        save(&cache, original).unwrap();
+        let lyrics = find(&fixture.0.join("lyrics"), &track, || false)
+            .unwrap()
+            .unwrap();
+        let first = lyrics.line(lyrics.active(4_200).unwrap()).unwrap();
+        assert_eq!(first.display_text(UiLanguage::ZhCn), "我欲乘风归去");
+        assert_eq!(first.display_text(UiLanguage::En), "我欲乘風歸去");
+        assert_eq!(fs::read_to_string(cache).unwrap(), original);
+        let engine = crate::Engine::open(&fixture.0).unwrap();
+        let request = serde_json::json!({ "op": "lyrics", "track": track });
+        let response: serde_json::Value =
+            serde_json::from_str(&engine.call(&request.to_string())).unwrap();
+        let lines = &response["data"]["lyrics"]["lines"];
+        assert_eq!(response["data"]["lyrics"]["online"], true);
+        assert_eq!(lines[1]["text"], "高處不勝寒");
+        assert_eq!(lines[1]["simplified_text"], "高处不胜寒");
+        assert_eq!(lines[1]["time_ms"], 5_500);
+        assert!(lines[2].get("simplified_text").is_none());
+    }
+
+    #[test]
+    fn japanese_lyrics_keep_their_kanji() {
+        let lyrics = parse("[00:01.00]歴史\n[00:02.00]この聲が聞こえる")
+            .unwrap()
+            .with_simplified_text();
+        assert_eq!(
+            lyrics.line(1).unwrap().display_text(UiLanguage::ZhCn),
+            "この聲が聞こえる"
+        );
+        assert_eq!(lyrics.line(0).unwrap().simplified_text, None);
+    }
+
     #[test]
     fn attached_copy_overrides_local_sidecar_and_is_scoped_to_each_part() {
         let fixture = Fixture::new();

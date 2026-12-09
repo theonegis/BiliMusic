@@ -104,50 +104,119 @@ class _TimedLyrics extends HookWidget {
   Widget build(BuildContext context) {
     final retry = useState(0);
     final request = useMemoized(() => controller.lyrics(track), [retry.value]);
-    return SurfacePanel(
-      child: SizedBox(
-        height: 226,
-        child: FutureBuilder<Json>(
-          future: request,
-          builder: (context, result) {
-            if (result.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (result.hasError) {
-              return Center(
-                child: TextButton(
-                  onPressed: () => retry.value++,
-                  child: Text(
-                    context.tr(
-                      '歌词暂时无法获取，点按重试',
-                      'Lyrics are unavailable. Tap to retry.',
-                    ),
-                  ),
+    final lyrics = FutureBuilder<Json>(
+      future: request,
+      builder: (context, result) {
+        if (result.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (result.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: () => retry.value++,
+              child: Text(
+                context.tr(
+                  '歌词暂时无法获取，点按重试',
+                  'Lyrics are unavailable. Tap to retry.',
                 ),
-              );
-            }
-            final lines = records(result.data?['lines'], _TimedLine.new);
-            if (lines.isEmpty) {
-              return Center(
-                child: Text(context.tr('暂无同步歌词', 'No synchronized lyrics')),
-              );
-            }
-            return SignalBuilder(
-              builder: (context) {
-                final position = controller.position.value;
-                final active = lines.lastIndexWhere(
-                  (line) => line.time <= position,
-                );
-                return _LyricLines(
-                  lines,
-                  active,
-                  result.data?['online'] == true,
-                );
-              },
+              ),
+            ),
+          );
+        }
+        final lines = records(result.data?['lines'], _TimedLine.new);
+        if (lines.isEmpty) {
+          return Center(
+            child: Text(context.tr('暂无同步歌词', 'No synchronized lyrics')),
+          );
+        }
+        return SignalBuilder(
+          builder: (context) {
+            final position = controller.position.value;
+            final active = lines.lastIndexWhere(
+              (line) => line.time <= position,
             );
+            return _LyricLines(lines, active, result.data?['online'] == true);
           },
+        );
+      },
+    );
+    return SizedBox(
+      height: 226,
+      child: SignalBuilder(
+        builder: (context) => _LyricAtmosphere(
+          playing: controller.status.value == 'playing',
+          child: lyrics,
         ),
       ),
+    );
+  }
+}
+
+class _LyricAtmosphere extends HookWidget {
+  const _LyricAtmosphere({required this.playing, required this.child});
+
+  final bool playing;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final highContrast = MediaQuery.highContrastOf(context);
+    final animate =
+        playing &&
+        !highContrast &&
+        !MediaQuery.disableAnimationsOf(context) &&
+        !MediaQuery.accessibleNavigationOf(context);
+    final drift = useAnimationController(
+      duration: const Duration(seconds: 18),
+      initialValue: .5,
+    );
+    useEffect(() {
+      if (animate) {
+        drift.repeat(reverse: true);
+      } else {
+        drift.stop();
+      }
+      return null;
+    }, [animate]);
+
+    if (highContrast) return SurfacePanel(child: child);
+
+    final colors = _colors(context);
+    final light = _isLight(context);
+    final sun = light ? const Color(0xffffd993) : const Color(0xffe7ae60);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        IgnorePointer(
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: drift,
+              builder: (context, _) {
+                final phase = Curves.easeInOutSine.transform(drift.value);
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment(.24 + .20 * phase, -.32 + .14 * phase),
+                      radius: .68,
+                      colors: [
+                        sun.withValues(alpha: light ? .57 : .25),
+                        Color.lerp(
+                          sun,
+                          colors.primaryContainer,
+                          .47,
+                        )!.withValues(alpha: light ? .21 : .15),
+                        sun.withValues(alpha: 0),
+                      ],
+                      stops: const [0, .31, .86],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        child,
+      ],
     );
   }
 }
@@ -155,10 +224,12 @@ class _TimedLyrics extends HookWidget {
 class _TimedLine {
   _TimedLine(Json json)
     : time = json['time_ms'] as int,
-      text = json['text'] as String;
+      text = json['text'] as String,
+      simplifiedText = json['simplified_text'] as String?;
 
   final int time;
   final String text;
+  final String? simplifiedText;
 }
 
 class _LyricLines extends HookWidget {
@@ -170,7 +241,10 @@ class _LyricLines extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    const extent = 52.0;
+    final extent = MediaQuery.textScalerOf(context).scale(18) * 2.9;
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
     final scroll = useScrollController(
       initialScrollOffset: (active - 1).clamp(0, lines.length) * extent,
     );
@@ -182,16 +256,25 @@ class _LyricLines extends HookWidget {
           0.0,
           scroll.position.maxScrollExtent,
         );
-        scroll.animateTo(
-          position,
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-        );
+        if (scroll.offset == position) return;
+        if (reduceMotion) {
+          scroll.jumpTo(position);
+        } else {
+          scroll.animateTo(
+            position,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+          );
+        }
       });
       return () => mounted = false;
-    }, [active]);
+    }, [active, extent, reduceMotion]);
 
     final colors = _colors(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final light = _isLight(context);
+    final simplified = UiLanguage.of(context) == UiLanguage.simplifiedChinese;
+    final style = Theme.of(context).textTheme.titleMedium;
     return Column(
       children: [
         Expanded(
@@ -200,25 +283,44 @@ class _LyricLines extends HookWidget {
             padding: EdgeInsets.zero,
             itemCount: lines.length,
             itemExtent: extent,
-            itemBuilder: (context, index) => Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Text(
-                  lines[index].text,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: index == active
-                        ? colors.primary
-                        : colors.onSurfaceVariant,
-                    fontWeight: index == active
-                        ? FontWeight.w700
-                        : FontWeight.w500,
+            itemBuilder: (context, index) {
+              final line = lines[index];
+              final selected = index == active;
+              final text = simplified
+                  ? line.simplifiedText ?? line.text
+                  : line.text;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    text,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: style?.copyWith(
+                      color: selected
+                          ? colors.primary
+                          : highContrast
+                          ? colors.onSurface
+                          : colors.onSurfaceVariant,
+                      fontSize: selected ? 18 : 15,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      height: 1.3,
+                      shadows: selected && !highContrast
+                          ? [
+                              Shadow(
+                                color: light
+                                    ? const Color(0xa6fff1d3)
+                                    : const Color(0x59efad70),
+                                blurRadius: 10,
+                              ),
+                            ]
+                          : null,
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
         if (online)

@@ -237,6 +237,16 @@ pub(crate) enum Request {
     Lyrics {
         track: Track,
     },
+    PlayNow {
+        track: Track,
+        #[serde(default)]
+        position_ms: i64,
+        #[serde(default)]
+        revision: Option<u64>,
+    },
+    PlayGroup {
+        tracks: Vec<Track>,
+    },
     ReplaceQueue {
         tracks: Vec<Track>,
         #[serde(default)]

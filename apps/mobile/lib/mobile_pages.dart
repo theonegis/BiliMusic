@@ -124,6 +124,9 @@ class MobileShell extends StatelessWidget {
                       _NavigationDock(
                         index: shell.currentIndex,
                         select: shell.goBranch,
+                        openEmptyQueue: current == null && state.queue.isEmpty
+                            ? () => showQueue(context, controller)
+                            : null,
                       ),
                     ],
                   ),
@@ -138,10 +141,15 @@ class MobileShell extends StatelessWidget {
 }
 
 class _NavigationDock extends StatelessWidget {
-  const _NavigationDock({required this.index, required this.select});
+  const _NavigationDock({
+    required this.index,
+    required this.select,
+    this.openEmptyQueue,
+  });
 
   final int index;
   final ValueChanged<int> select;
+  final VoidCallback? openEmptyQueue;
 
   static const destinations = [
     ('首页', Icons.home_outlined, Icons.home_rounded),
@@ -215,6 +223,12 @@ class _NavigationDock extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+          if (openEmptyQueue != null)
+            _IconControl(
+              label: '播放列表',
+              icon: Icons.queue_music_rounded,
+              onPressed: openEmptyQueue!,
             ),
         ],
       ),
@@ -400,7 +414,7 @@ class HomePage extends StatelessWidget {
                     if (index > 0) const _TrackDivider(),
                     TrackRow(
                       track,
-                      onTap: () => controller.play([track]),
+                      onTap: () => controller.play(track),
                       onMore: () =>
                           showTrackActions(context, controller, track),
                     ),

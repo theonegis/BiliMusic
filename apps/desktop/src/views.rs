@@ -893,15 +893,12 @@ impl Player {
                                                 "bili/play.svg"
                                             }))
                                             .on_click(cx.listener(move |this, _, window, cx| {
-                                                if !this.snapshot.queue.is_empty() {
+                                                if this.snapshot.current().is_some()
+                                                    || !this.snapshot.queue.is_empty()
+                                                {
                                                     this.toggle_playback(window, cx);
                                                 } else {
-                                                    this.play_tracks(
-                                                        vec![track.clone()],
-                                                        0,
-                                                        window,
-                                                        cx,
-                                                    );
+                                                    this.play_track(&track, window, cx);
                                                 }
                                             }))
                                     } else {
@@ -993,9 +990,9 @@ impl Player {
                 .into_any_element();
         }
         if let Some(detail) = &self.detail {
-            let tracks = detail.tracks.clone();
             let index = detail.selected_index;
             let selected = detail.tracks.get(index).or_else(|| detail.tracks.first());
+            let play = selected.cloned();
             return section
                 .child(
                     row()
@@ -1014,13 +1011,15 @@ impl Player {
                                 .child(track_labels(&track.title, &info, color))
                         })
                         .child(
-                            Button::new("play-all-parts")
+                            Button::new("play-selected-part")
                                 .small()
                                 .primary()
                                 .label("播放所选分段")
-                                .disabled(tracks.is_empty())
+                                .disabled(play.is_none())
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.play_tracks(tracks.clone(), index, window, cx)
+                                    if let Some(track) = &play {
+                                        this.play_track(track, window, cx);
+                                    }
                                 })),
                         ),
                 )
@@ -1495,7 +1494,7 @@ impl Player {
                                             .primary()
                                             .disabled(tracks.is_empty())
                                             .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.play_tracks(play_all.clone(), 0, window, cx);
+                                                this.play_tracks(play_all.clone(), window, cx);
                                             })),
                                     ),
                             ),
@@ -1840,8 +1839,8 @@ impl Player {
             .child(
                 control(id, "bili/play.svg", "播放曲目").on_click(cx.listener(
                     move |this, _, window, cx| {
-                        let (tracks, selected) = match context {
-                            TrackContext::Playlist { id, .. } => this
+                        if let TrackContext::Playlist { id, .. } = context
+                            && let Some(tracks) = this
                                 .snapshot
                                 .playlists
                                 .iter()
@@ -1851,12 +1850,13 @@ impl Player {
                                         .tracks
                                         .iter()
                                         .position(|track| track.same_recording(&play_track))?;
-                                    Some((list.tracks.clone(), selected))
+                                    Some(list.tracks[selected..].to_vec())
                                 })
-                                .unwrap_or_else(|| (vec![play_track.clone()], 0)),
-                            _ => (vec![play_track.clone()], 0),
-                        };
-                        this.play_tracks(tracks, selected, window, cx);
+                        {
+                            this.play_tracks(tracks, window, cx);
+                        } else {
+                            this.play_track(&play_track, window, cx);
+                        }
                     },
                 )),
             )
@@ -1881,13 +1881,15 @@ impl Player {
             .map(|list| (list.id, list.name.clone()))
             .collect::<Vec<_>>();
         let favorite = self.snapshot.is_favorite(&track);
+        let queued = self.snapshot.has_queued(&track);
         let menu_action = menu_dispatcher(cx);
         control(SharedString::from(format!("{scope}-{index}-more")), "bili/more.svg", "曲目操作")
             .dropdown_menu_with_anchor(Corner::TopRight, move |menu, _, _| {
                 let command = |title, request| menu_item(title, request, menu_action.clone());
                 let mut menu = menu
                     .item(command("下一首播放", json!({"op":"play_next","track":track})))
-                    .item(command("加入播放列表", json!({"op":"append","track":track})))
+                    .item(command(if queued { "已在播放列表" } else { "加入播放列表" },
+                        json!({"op":"append","track":track})).disabled(queued))
                     .item(command(if favorite { "移出喜欢" } else { "加入喜欢" }, json!({"op":"toggle_favorite","track":track})));
                 for (id, name) in &lists {
                     menu = menu.item(menu_item(format!("加入「{name}」"), json!({
@@ -1967,13 +1969,6 @@ impl Player {
                         ),
                 ),
             )
-            .when(length == 0, |panel| {
-                panel.child(
-                    div()
-                        .py(px(13.))
-                        .child(muted("从搜索结果或歌单添加曲目。", color)),
-                )
-            })
             .when_some(current, |panel, entry| {
                 panel
                     .child(muted(
@@ -1984,14 +1979,7 @@ impl Player {
                         },
                         color,
                     ))
-                    .child(self.queue_row(
-                        entry,
-                        current_index.unwrap_or_default(),
-                        length,
-                        true,
-                        color,
-                        cx,
-                    ))
+                    .child(self.queue_row(entry, current_index, length, true, color, cx))
             })
             .child(
                 column()
@@ -2000,8 +1988,11 @@ impl Player {
                     .min_h_0()
                     .overflow_y_scroll()
                     .gap(px(3.))
-                    .when(length > usize::from(current.is_some()), |list| {
+                    .when(length > usize::from(current_index.is_some()), |list| {
                         list.child(muted("列表中的歌曲", color).py(px(4.)))
+                    })
+                    .when(length == 0, |list| {
+                        list.child(muted("从搜索结果或歌单添加曲目。", color).py(px(13.)))
                     })
                     .children(
                         self.snapshot
@@ -2010,7 +2001,7 @@ impl Player {
                             .enumerate()
                             .filter(|(_, entry)| Some(entry.id) != self.snapshot.current_id)
                             .map(|(index, entry)| {
-                                self.queue_row(entry, index, length, false, color, cx)
+                                self.queue_row(entry, Some(index), length, false, color, cx)
                             }),
                     ),
             )
@@ -2019,13 +2010,15 @@ impl Player {
     fn queue_row(
         &self,
         entry: &QueueEntry,
-        index: usize,
+        index: Option<usize>,
         len: usize,
         current: bool,
         color: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = entry.id;
+        let track = entry.track.clone();
+        let queued = self.snapshot.has_queued(&track);
         let dispatch = menu_dispatcher(cx);
         row()
             .h(px(55.))
@@ -2067,6 +2060,20 @@ impl Player {
             .child(
                 control(("queue-menu", id as usize), "bili/more.svg", "歌曲操作")
                     .dropdown_menu_with_anchor(Corner::TopRight, move |mut menu, _, _| {
+                        let Some(index) = index else {
+                            return menu.item(
+                                menu_item(
+                                    if queued {
+                                        "已在播放列表"
+                                    } else {
+                                        "加入播放列表"
+                                    },
+                                    json!({"op":"append","track":track}),
+                                    dispatch.clone(),
+                                )
+                                .disabled(queued),
+                            );
+                        };
                         if index > 0 {
                             menu = menu.item(menu_item(
                                 "上移",
@@ -2224,7 +2231,7 @@ impl Player {
                                         "bili/play.svg"
                                     }))
                                     .tooltip(if wants_play { "暂停" } else { "播放" })
-                                    .disabled(self.snapshot.queue.is_empty())
+                                    .disabled(current.is_none() && self.snapshot.queue.is_empty())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_playback(window, cx)
                                     })),
@@ -2419,7 +2426,9 @@ impl Player {
                                 "bili/play.svg"
                             }))
                             .tooltip(if self.wants_play { "暂停" } else { "播放" })
-                            .disabled(self.snapshot.queue.is_empty())
+                            .disabled(
+                                self.snapshot.current().is_none() && self.snapshot.queue.is_empty(),
+                            )
                             .on_click(cx.listener(|player, _, window, cx| {
                                 player.toggle_playback(window, cx)
                             })),

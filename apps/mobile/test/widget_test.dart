@@ -62,6 +62,42 @@ const coast = {
 };
 
 void main() {
+  testWidgets(
+    'queue shows temporary playback above the songs added by the user',
+    (tester) async {
+      final temporary = {...coast, 'cid': 9, 'title': '临时播放 D'};
+      final gateway = FakeGateway(
+        snapshot: {
+          'queue': [
+            {'id': 7, 'track': coast},
+            {
+              'id': 8,
+              'track': {...coast, 'cid': 4, 'title': '列表歌曲 B'},
+            },
+          ],
+          'current_id': 9,
+          'current': {'id': 9, 'track': temporary},
+        },
+      );
+      await tester.pumpWidget(
+        BiliMusicApp(controller: MusicController(gateway)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('播放列表'));
+      await tester.pumpAndSettle();
+
+      final current = find.widgetWithText(TrackRow, '临时播放 D');
+      final queued = find.widgetWithText(TrackRow, '列表歌曲 B');
+      expect(current, findsOneWidget);
+      expect(find.widgetWithText(TrackRow, '海岸线'), findsOneWidget);
+      expect(
+        tester.getTopLeft(current).dy,
+        lessThan(tester.getTopLeft(queued).dy),
+      );
+      expect(tester.widget<TrackRow>(current).current, isTrue);
+    },
+  );
+
   testWidgets('theme color changes live without switching dark mode', (
     tester,
   ) async {

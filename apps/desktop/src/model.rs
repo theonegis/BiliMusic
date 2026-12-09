@@ -51,6 +51,8 @@ impl PlayMode {
 pub(crate) struct Snapshot {
     pub queue: Vec<QueueEntry>,
     pub current_id: Option<i64>,
+    #[serde(default)]
+    current: Option<QueueEntry>,
     pub position_ms: i64,
     pub mode: PlayMode,
     pub history: Vec<Track>,
@@ -63,7 +65,16 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub fn current(&self) -> Option<&QueueEntry> {
         let id = self.current_id?;
-        self.queue.iter().find(|entry| entry.id == id)
+        self.current
+            .as_ref()
+            .filter(|entry| entry.id == id)
+            .or_else(|| self.queue.iter().find(|entry| entry.id == id))
+    }
+
+    pub fn has_queued(&self, track: &Track) -> bool {
+        self.queue
+            .iter()
+            .any(|entry| entry.track.same_recording(track))
     }
 
     pub fn is_favorite(&self, track: &Track) -> bool {

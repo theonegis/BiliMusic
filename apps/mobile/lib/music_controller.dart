@@ -58,7 +58,11 @@ class Playlist {
 class MusicSnapshot {
   MusicSnapshot(Json json)
     : queue = records(json['queue'], QueueEntry.new),
+      currentEntry = json['current'] is Map
+          ? QueueEntry(object(json['current']))
+          : null,
       currentId = json['current_id'] as int?,
+      nextListId = json['next_list_id'] as int?,
       position = json['position_ms'] as int? ?? 0,
       mode = json['mode'] as String? ?? 'order',
       theme = json['theme'] as String? ?? 'system',
@@ -67,7 +71,9 @@ class MusicSnapshot {
       playlists = records(json['playlists'], Playlist.new);
 
   final List<QueueEntry> queue;
+  final QueueEntry? currentEntry;
   final int? currentId;
+  final int? nextListId;
   final int position;
   final String mode;
   final String theme;
@@ -76,11 +82,14 @@ class MusicSnapshot {
   final List<Playlist> playlists;
 
   QueueEntry? get current =>
-      queue.where((item) => item.id == currentId).firstOrNull;
+      currentEntry ?? queue.where((item) => item.id == currentId).firstOrNull;
 
   QueueEntry? get upcoming {
     final index = queue.indexWhere((item) => item.id == currentId);
-    return index >= 0 && index + 1 < queue.length ? queue[index + 1] : null;
+    if (index < 0) {
+      return queue.where((item) => item.id == nextListId).firstOrNull;
+    }
+    return index + 1 < queue.length ? queue[index + 1] : null;
   }
 
   bool favorite(Track track) => playlists
@@ -242,10 +251,13 @@ class MusicController {
     }
   }
 
-  Future<bool> play(List<Track> tracks, {int index = 0}) => command(
-    'replace_queue',
-    {'tracks': tracks.map((track) => track.json).toList(), 'index': index},
-  );
+  Future<bool> play(Track track) => command('play_now', {'track': track.json});
+
+  Future<bool> playGroup(List<Track> tracks) => tracks.length == 1
+      ? play(tracks.single)
+      : command('play_group', {
+          'tracks': tracks.map((track) => track.json).toList(),
+        });
 
   Future<bool> toggle() => command(
     {'playing', 'buffering'}.contains(status.value) ? 'pause' : 'play',

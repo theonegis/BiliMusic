@@ -513,17 +513,25 @@ impl Player {
         }
     }
 
-    fn play_tracks(
-        &mut self,
-        tracks: Vec<Track>,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn play_tracks(&mut self, tracks: Vec<Track>, window: &mut Window, cx: &mut Context<Self>) {
+        if let [track] = tracks.as_slice() {
+            self.play_track(track, window, cx);
+            return;
+        }
         self.change_selection(
-            json!({"op":"replace_queue","tracks":tracks,"index":index}),
+            json!({"op":"play_group","tracks":tracks}),
             true,
             true,
+            window,
+            cx,
+        );
+    }
+
+    fn play_track(&mut self, track: &Track, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_selection(
+            json!({"op":"play_now","track":track}),
+            true,
+            false,
             window,
             cx,
         );
@@ -539,8 +547,12 @@ impl Player {
     ) {
         let previous = self.snapshot.current_id;
         self.flush(false);
-        if self.command(command, cx) && (self.snapshot.current_id != previous || reload_current) {
-            self.apply_selection(play, window, cx);
+        if self.command(command, cx) {
+            if self.snapshot.current_id != previous || reload_current {
+                self.apply_selection(play, window, cx);
+            } else if play {
+                self.start_playback(cx);
+            }
         }
     }
 
@@ -902,13 +914,13 @@ impl Player {
                         Ok(LookupResult::Search(search)) => self.results = Some(search),
                         Ok(LookupResult::Detail(detail)) => {
                             let play = matches!(lookup, Lookup::Detail { play: true, .. });
-                            if play && !detail.tracks.is_empty() {
-                                self.play_tracks(
-                                    detail.tracks.clone(),
-                                    detail.selected_index,
-                                    window,
-                                    cx,
-                                );
+                            if play
+                                && let Some(track) = detail
+                                    .tracks
+                                    .get(detail.selected_index)
+                                    .or_else(|| detail.tracks.first())
+                            {
+                                self.play_track(track, window, cx);
                             }
                             self.detail = Some(detail);
                         }
@@ -917,7 +929,7 @@ impl Player {
                     cx.notify();
                 }
                 Reply::Files(Ok(tracks)) if !tracks.is_empty() => {
-                    self.play_tracks(tracks, 0, window, cx);
+                    self.play_tracks(tracks, window, cx);
                 }
                 Reply::Files(Err(error)) => self.fail(error, false, cx),
                 Reply::LyricsLoaded(id, result)

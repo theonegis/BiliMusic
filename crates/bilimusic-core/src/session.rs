@@ -1,4 +1,4 @@
-use rand::seq::IndexedRandom;
+use rand::seq::{IndexedRandom, SliceRandom};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -13,6 +13,8 @@ const HISTORY_LIMIT: usize = 500;
 pub(crate) struct Session {
     queue: Vec<QueueEntry>,
     current_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temporary: Option<TemporaryPlayback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     detached_queue_id: Option<i64>,
     #[serde(skip)]
@@ -29,11 +31,18 @@ pub(crate) struct Session {
     shuffle: Shuffle,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+struct TemporaryPlayback {
+    entries: Vec<QueueEntry>,
+    resume_after: Option<i64>,
+}
+
 impl Default for Session {
     fn default() -> Self {
         Self {
             queue: Vec::new(),
             current_id: None,
+            temporary: None,
             detached_queue_id: None,
             position_ms: 0,
             mode: Mode::Order,
@@ -103,6 +112,22 @@ impl Shuffle {
 impl Session {
     pub(crate) fn apply(&mut self, request: Request) -> Result<(), CoreError> {
         match request {
+            Request::PlayNow {
+                track, position_ms, ..
+            } => {
+                self.play_now(track, position_ms)?;
+            }
+            Request::PlayGroup { mut tracks } => {
+                for track in &tracks {
+                    track.validate()?;
+                }
+                if !tracks.is_empty() {
+                    if self.mode == Mode::Shuffle {
+                        tracks[1..].shuffle(&mut rand::rng());
+                    }
+                    self.play_temporarily(tracks);
+                }
+            }
             Request::ReplaceQueue {
                 tracks,
                 index,
@@ -129,18 +154,28 @@ impl Session {
                     track.validate()?;
                 }
                 for track in tracks {
-                    let entry = self.entry(track);
-                    self.queue.push(entry);
+                    self.append(track);
                 }
             }
             Request::Append { track } => {
-                let entry = self.new_entry(track)?;
-                self.queue.push(entry);
+                track.validate()?;
+                self.append(track);
             }
             Request::PlayNext { track } => {
-                let entry = self.new_entry(track)?;
-                let index = self.current_index().map_or(0, |index| index + 1);
-                if self.mode == Mode::Shuffle {
+                track.validate()?;
+                if self
+                    .current_track()
+                    .is_some_and(|current| current.matches(&track.bvid, track.cid))
+                {
+                    return Ok(());
+                }
+                let entry = match self.queued_track_index(&track) {
+                    Some(index) => self.queue.remove(index),
+                    None => self.entry(track),
+                };
+                let index = self.queue_reference_index().map_or(0, |index| index + 1);
+                if self.mode == Mode::Shuffle || self.temporary.is_some() {
+                    self.shuffle.priority.retain(|&id| id != entry.id);
                     self.shuffle.priority.push(entry.id);
                 }
                 self.queue.insert(index, entry);
@@ -383,19 +418,73 @@ impl Session {
         }
     }
 
-    fn new_entry(&mut self, track: Track) -> Result<QueueEntry, CoreError> {
-        track.validate()?;
-        Ok(self.entry(track))
+    fn queued_track_index(&self, track: &Track) -> Option<usize> {
+        self.queue.iter().position(|entry| {
+            Some(entry.id) != self.detached_queue_id && entry.track.matches(&track.bvid, track.cid)
+        })
     }
 
-    fn current_index(&self) -> Option<usize> {
-        self.queue
-            .iter()
-            .position(|entry| Some(entry.id) == self.current_id)
+    fn append(&mut self, track: Track) {
+        if self.queued_track_index(&track).is_none() {
+            let entry = self.entry(track);
+            self.queue.push(entry);
+        }
+    }
+
+    fn play_now(&mut self, track: Track, position_ms: i64) -> Result<(), CoreError> {
+        track.validate()?;
+        if !self
+            .current_track()
+            .is_some_and(|current| current.matches(&track.bvid, track.cid))
+        {
+            let duration = track.duration_ms;
+            if let Some(index) = self.queued_track_index(&track) {
+                self.shuffle.forward.clear();
+                self.advance_to(Some(self.queue[index].id));
+            } else {
+                self.play_temporarily(vec![track]);
+            }
+            self.position_ms = clamp_position(position_ms, duration);
+        }
+        Ok(())
+    }
+
+    fn play_temporarily(&mut self, tracks: Vec<Track>) {
+        let resume_after = self.queue_reference_id();
+        let entries: Vec<_> = tracks.into_iter().map(|track| self.entry(track)).collect();
+        self.set_current(entries.first().map(|entry| entry.id));
+        self.temporary = Some(TemporaryPlayback {
+            entries,
+            resume_after,
+        });
+    }
+
+    fn queue_reference_id(&self) -> Option<i64> {
+        match &self.temporary {
+            Some(temporary) => temporary
+                .resume_after
+                .filter(|&id| Some(id) != self.detached_queue_id && self.queue_index(id).is_ok()),
+            None => self.current_id,
+        }
+    }
+
+    fn queue_reference_index(&self) -> Option<usize> {
+        self.queue_reference_id()
+            .and_then(|id| self.queue_index(id).ok())
+    }
+
+    fn current_entry(&self) -> Option<&QueueEntry> {
+        let id = self.current_id?;
+        self.temporary
+            .as_ref()
+            .into_iter()
+            .flat_map(|temporary| &temporary.entries)
+            .chain(&self.queue)
+            .find(|entry| entry.id == id)
     }
 
     fn current_track(&self) -> Option<&Track> {
-        self.current_index().map(|index| &self.queue[index].track)
+        self.current_entry().map(|entry| &entry.track)
     }
 
     fn queue_index(&self, id: i64) -> Result<usize, CoreError> {
@@ -406,6 +495,13 @@ impl Session {
     }
 
     fn set_current(&mut self, id: Option<i64>) {
+        if self
+            .temporary
+            .as_ref()
+            .is_some_and(|temporary| !temporary.entries.iter().any(|entry| Some(entry.id) == id))
+        {
+            self.temporary = None;
+        }
         self.current_id = id;
         self.position_ms = 0;
     }
@@ -413,7 +509,7 @@ impl Session {
     fn reset_shuffle(&mut self) {
         self.shuffle = Shuffle::default();
         if self.mode == Mode::Shuffle
-            && let Some(current) = self.current_id
+            && let Some(current) = self.queue_reference_id()
         {
             self.shuffle.visit(current);
         }
@@ -423,8 +519,9 @@ impl Session {
         if let Some(next) = id {
             self.shuffle.priority.retain(|&queued| queued != next);
         }
-        if self.mode == Mode::Shuffle && self.current_id != id {
-            if let Some(current) = self.current_id {
+        let previous = self.queue_reference_id();
+        if self.mode == Mode::Shuffle && previous != id {
+            if let Some(current) = previous {
                 self.shuffle.back.push(current);
                 if self.shuffle.back.len() > HISTORY_LIMIT {
                     self.shuffle.back.remove(0);
@@ -454,28 +551,60 @@ impl Session {
             self.position_ms = 0;
             return;
         }
+        if self.temporary.is_some()
+            && let Some(id) = self.shuffle.priority.pop()
+        {
+            self.advance_to(Some(id));
+            return;
+        }
+        if let Some(id) = self.neighboring_temporary_track(1) {
+            self.set_current(Some(id));
+            return;
+        }
+        let reference = self.queue_reference_id();
         let next = match self.mode {
-            Mode::Shuffle => self.shuffle.next(&self.queue, self.current_id),
-            _ => {
-                let index = self.current_index().map_or(0, |index| index + 1);
-                self.queue
-                    .get(index)
-                    .or_else(|| {
-                        (self.mode == Mode::RepeatAll)
-                            .then(|| {
-                                self.queue
-                                    .iter()
-                                    .find(|entry| Some(entry.id) != self.detached_queue_id)
-                            })
-                            .flatten()
-                    })
-                    .map(|entry| entry.id)
-            }
+            Mode::Shuffle => self.shuffle.next(&self.queue, reference),
+            _ => self.next_in_order(),
         };
         self.advance_to(next.filter(|id| Some(*id) != self.detached_queue_id));
     }
 
+    fn neighboring_temporary_track(&self, offset: isize) -> Option<i64> {
+        let temporary = self.temporary.as_ref()?;
+        let index = temporary
+            .entries
+            .iter()
+            .position(|entry| Some(entry.id) == self.current_id)?;
+        temporary
+            .entries
+            .get(index.checked_add_signed(offset)?)
+            .map(|entry| entry.id)
+    }
+
+    fn next_in_order(&self) -> Option<i64> {
+        let index = self.queue_reference_index().map_or(0, |index| index + 1);
+        let available = |entry: &&QueueEntry| Some(entry.id) != self.detached_queue_id;
+        self.queue
+            .iter()
+            .skip(index)
+            .find(available)
+            .or_else(|| {
+                (self.mode == Mode::RepeatAll)
+                    .then(|| self.queue.iter().find(available))
+                    .flatten()
+            })
+            .map(|entry| entry.id)
+    }
+
     fn previous(&mut self) {
+        if self.temporary.is_some() {
+            let previous = self
+                .neighboring_temporary_track(-1)
+                .or_else(|| self.queue_reference_id())
+                .or_else(|| self.queue.first().map(|entry| entry.id));
+            self.set_current(previous);
+            return;
+        }
         if self.mode == Mode::Shuffle {
             if let Some(previous) = self.shuffle.back.pop() {
                 if let Some(current) = self.current_id {
@@ -485,7 +614,7 @@ impl Session {
             }
             return;
         }
-        let index = match self.current_index() {
+        let index = match self.queue_reference_index() {
             Some(0) if self.mode == Mode::RepeatAll => self.queue.len().saturating_sub(1),
             Some(index) => index.saturating_sub(1),
             None => 0,
@@ -511,6 +640,8 @@ impl Session {
     pub(crate) fn public_snapshot(&self) -> serde_json::Value {
         serde_json::json!({
             "queue": self.queue, "current_id": self.current_id, "position_ms": self.position_ms,
+            "current": self.current_entry(),
+            "next_list_id": self.temporary.as_ref().and_then(|_| self.next_in_order()),
             "mode": self.mode, "history": self.history, "playlists": self.playlists,
             "theme": self.theme, "theme_accent": self.theme_accent
         })

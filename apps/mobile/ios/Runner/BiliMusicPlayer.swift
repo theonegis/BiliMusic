@@ -136,7 +136,8 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   }
 
   private var currentTrack: Json? {
-    (snapshot["queue"] as? [Json])?.first {
+    if let current = snapshot["current"] as? Json { return current["track"] as? Json }
+    return (snapshot["queue"] as? [Json])?.first {
       ($0["id"] as? NSNumber)?.int64Value == currentID
     }?["track"] as? Json
   }
@@ -215,7 +216,11 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
         let old = self.currentID
         self.snapshot = next
         let changed = old != self.currentID
-        let wantsStart = ["replace_queue", "select", "next", "previous"].contains(op)
+        if op == "play_now" && !changed {
+          self.perform(["op": "play"], completion: completion)
+          return
+        }
+        let wantsStart = ["play_now", "play_group", "replace_queue", "select", "next", "previous"].contains(op)
         if changed || wantsStart {
           self.position = (next["position_ms"] as? NSNumber)?.int64Value ?? 0
         }

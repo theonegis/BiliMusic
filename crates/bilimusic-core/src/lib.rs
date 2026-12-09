@@ -229,7 +229,7 @@ impl Engine {
 
     fn update_library(&self, request: Request) -> Result<Value, CoreError> {
         let revision = match &request {
-            Request::ReplaceQueue { revision, .. } => *revision,
+            Request::ReplaceQueue { revision, .. } | Request::PlayNow { revision, .. } => *revision,
             Request::AppendTracks { revision, .. } => Some(*revision),
             _ => None,
         };

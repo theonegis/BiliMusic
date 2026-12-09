@@ -151,8 +151,8 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
     });
     if (!_active(generation)) return;
     await controller.updateRemoteQueue({
-      'op': 'replace_queue',
-      'tracks': [object(data['track'])],
+      'op': 'play_now',
+      'track': object(data['track']),
       'position_ms': data['position_ms'],
       'revision': _revision,
     });

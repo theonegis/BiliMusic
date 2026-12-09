@@ -216,17 +216,22 @@ impl Player {
                 self.remote.page = if append { self.remote.page + 1 } else { 1 };
             }
             Ok(ResultData::Play(resolved, revision)) => {
+                let previous = self.snapshot.current_id;
                 self.flush(true);
                 match call(
                     &self.engine,
                     json!({
-                        "op":"replace_queue", "tracks":[resolved.track],
+                        "op":"play_now", "track":resolved.track,
                         "position_ms":resolved.position_ms, "revision":revision,
                     }),
                 ) {
                     Ok(snapshot) => {
                         self.snapshot = snapshot;
-                        self.apply_selection(true, window, cx);
+                        if self.snapshot.current_id == previous {
+                            self.start_playback(cx);
+                        } else {
+                            self.apply_selection(true, window, cx);
+                        }
                     }
                     Err(error) => self.remote_error(error),
                 }

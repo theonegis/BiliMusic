@@ -16,6 +16,63 @@ fn track(cid: i64) -> Value {
 }
 
 #[test]
+fn playing_a_search_result_preserves_the_saved_queue_and_resumes_its_order() {
+    let dir = tempdir().unwrap();
+    let engine = Engine::open(dir.path()).unwrap();
+    for cid in [1, 2, 3] {
+        call(&engine, json!({"op":"append","track":track(cid)}));
+    }
+    let original = call(&engine, json!({"op":"snapshot"}))["queue"].clone();
+    call(&engine, json!({"op":"select","id":original[0]["id"]}));
+    let playing = call(&engine, json!({"op":"play_now","track":track(4)}));
+    assert_eq!(playing["queue"], original);
+    assert_eq!(playing["current"]["track"]["cid"], 4);
+    assert_eq!(playing["next_list_id"], original[1]["id"]);
+    let id = &playing["current_id"];
+    call(
+        &engine,
+        json!({"op":"progress","id":id,"position_ms":4_321}),
+    );
+    assert_eq!(
+        call(&engine, json!({"op":"play_now","track":track(4)}))["position_ms"],
+        4_321
+    );
+    drop(engine);
+
+    let engine = Engine::open(dir.path()).unwrap();
+    let restored = call(&engine, json!({"op":"snapshot"}));
+    assert_eq!(restored["queue"], original);
+    assert_eq!(restored["current_id"], *id);
+    assert_eq!(restored["position_ms"], 4_321);
+    let added = call(&engine, json!({"op":"append","track":track(4)}));
+    assert_eq!(added["current_id"], *id);
+    assert_eq!(added["queue"][3]["track"]["cid"], 4);
+    let duplicate = call(&engine, json!({"op":"append","track":track(4)}));
+    assert_eq!(duplicate, added);
+    let next = call(&engine, json!({"op":"next","natural":true}));
+    assert_eq!(next["current_id"], original[1]["id"]);
+    assert_eq!(next["queue"], added["queue"]);
+    let selected = call(&engine, json!({"op":"play_now","track":track(3)}));
+    assert_eq!(selected["current_id"], original[2]["id"]);
+    assert_eq!(selected["queue"], added["queue"]);
+}
+
+#[test]
+fn playing_with_an_empty_list_waits_for_manual_additions() {
+    let dir = tempdir().unwrap();
+    let engine = Engine::open(dir.path()).unwrap();
+    let state = call(&engine, json!({"op":"play_now","track":track(4)}));
+    assert_eq!(state["queue"], json!([]));
+    assert_eq!(state["current"]["track"]["cid"], 4);
+    call(&engine, json!({"op":"append","track":track(1)}));
+    let listed = call(&engine, json!({"op":"append","track":track(2)}));
+    assert_eq!(listed["queue"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["current_id"], state["current_id"]);
+    let next = call(&engine, json!({"op":"next","natural":true}));
+    assert_eq!(next["current"]["track"]["cid"], 1);
+}
+
+#[test]
 fn theme_accent_defaults_for_old_libraries_and_persists_independently() {
     let dir = tempdir().unwrap();
     let engine = Engine::open(dir.path()).unwrap();

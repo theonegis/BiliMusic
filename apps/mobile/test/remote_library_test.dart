@@ -123,8 +123,9 @@ void main() {
       );
       expect(object(resolved['item'])['cid'], 20);
       final play = gateway.requests.singleWhere(
-        (request) => request['op'] == 'replace_queue',
+        (request) => request['op'] == 'play_now',
       );
+      expect(object(play['track'])['cid'], 20);
       expect(play['position_ms'], 12000);
       expect(play['revision'], 7);
     },

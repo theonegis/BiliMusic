@@ -163,6 +163,7 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
     val track: JSONObject?
         get() {
             val id = currentId ?: return null
+            snapshot.optJSONObject("current")?.optJSONObject("track")?.let { return it }
             val queue = snapshot.optJSONArray("queue") ?: return null
             return (0 until queue.length()).asSequence()
                 .mapNotNull(queue::optJSONObject)
@@ -348,7 +349,12 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
                 val oldId = currentId
                 snapshot = next
                 val changed = oldId != currentId
-                val start = request.optString("op") in setOf("replace_queue", "select", "next", "previous")
+                val op = request.optString("op")
+                if (op == "play_now" && !changed) {
+                    perform(JSONObject().put("op", "play"), callback)
+                    return@post
+                }
+                val start = op in setOf("play_now", "play_group", "replace_queue", "select", "next", "previous")
                 val selected = track
                 if (changed || start) position = next.optLong("position_ms")
                 when {

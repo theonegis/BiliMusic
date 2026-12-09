@@ -33,6 +33,7 @@ use model::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -89,6 +90,7 @@ enum Reply {
     Lan(u64, Result<lan_sync::LanStatus, ServiceError>),
     Remote(u64, Result<remote_library::ResultData, ServiceError>),
     Lookup(u64, Lookup, Result<LookupResult, ServiceError>),
+    AudioCached(String, Result<Value, ServiceError>),
     Files(Result<Vec<Track>, String>),
     LyricsLoaded(u64, Result<Option<lyrics::Lyrics>, String>),
     LyricsImported(lyrics::TrackKey, Result<lyrics::Lyrics, String>),
@@ -158,6 +160,8 @@ struct Player {
     search_request: u64,
     search_loading: bool,
     search_error: Option<String>,
+    caching_audio: HashSet<String>,
+    cached_audio: HashSet<String>,
     play_state: Playback,
     current_loaded: bool,
     recorded_play: bool,
@@ -250,6 +254,8 @@ impl Player {
             search_request: 0,
             search_loading: false,
             search_error: None,
+            caching_audio: HashSet::new(),
+            cached_audio: HashSet::new(),
             play_state: Playback::Paused,
             current_loaded: false,
             recorded_play: false,
@@ -699,6 +705,20 @@ impl Player {
         }
     }
 
+    fn cache_audio(&mut self, bvid: String, cx: &mut Context<Self>) {
+        if self.cached_audio.contains(&bvid) || !self.caching_audio.insert(bvid.clone()) {
+            return;
+        }
+        self.error = None;
+        let engine = self.engine.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = call(&engine, json!({"op":"cache_audio","bvid":bvid}));
+            let _ = tx.send(Reply::AudioCached(bvid, result));
+        });
+        cx.notify();
+    }
+
     fn start_lookup(&mut self, lookup: Lookup, cx: &mut Context<Self>) {
         self.search_request = self.search_request.wrapping_add(1);
         let id = self.search_request;
@@ -728,9 +748,11 @@ impl Player {
                     call(&engine, json!({"op":"search","query":term,"page":page}))
                         .map(LookupResult::Search)
                 }
-                Lookup::Detail { input, .. } => {
-                    call(&engine, json!({"op":"detail","input":input})).map(LookupResult::Detail)
-                }
+                Lookup::Detail { input, play } => call(
+                    &engine,
+                    json!({"op":"detail","input":input,"prefer_cached":play}),
+                )
+                .map(LookupResult::Detail),
             };
             let _ = replies.send(Reply::Lookup(id, lookup, result));
         });
@@ -932,6 +954,16 @@ impl Player {
                     self.play_tracks(tracks, window, cx);
                 }
                 Reply::Files(Err(error)) => self.fail(error, false, cx),
+                Reply::AudioCached(bvid, result) => {
+                    self.caching_audio.remove(&bvid);
+                    match result {
+                        Ok(_) => {
+                            self.cached_audio.insert(bvid);
+                        }
+                        Err(error) => self.fail(error.message, false, cx),
+                    }
+                    cx.notify();
+                }
                 Reply::LyricsLoaded(id, result)
                     if id == self.lyric_request.load(Ordering::Relaxed) =>
                 {

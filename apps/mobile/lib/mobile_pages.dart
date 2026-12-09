@@ -18,6 +18,7 @@ part 'mobile_sheets.dart';
 part 'mobile_account.dart';
 part 'mobile_remote_library.dart';
 part 'mobile_lan_sync.dart';
+part 'mobile_audio_cache.dart';
 
 class MobileShell extends StatelessWidget {
   const MobileShell({super.key, required this.controller, required this.shell});
@@ -603,6 +604,8 @@ class SearchPage extends HookWidget {
         final results = controller.results.value;
         final colors = _colors(context);
         final message = detailError.value ?? controller.resultError.value;
+        final caching = controller.cachingAudio.value;
+        final cached = controller.cachedAudio.value;
         return ListView(
           padding: _pageInsets(context),
           children: [
@@ -665,7 +668,15 @@ class SearchPage extends HookWidget {
                   children: [
                     for (final (index, track) in results.indexed) ...[
                       if (index > 0) const _TrackDivider(),
-                      TrackRow(track, onTap: () => open(track.bvid)),
+                      TrackRow(
+                        track,
+                        onTap: () => open(track.bvid),
+                        action: _CacheAudioButton(
+                          cached: track.cached || cached.contains(track.bvid),
+                          caching: caching.contains(track.bvid),
+                          onPressed: () => controller.cacheAudio(track),
+                        ),
+                      ),
                     ],
                   ],
                 ),
@@ -985,6 +996,14 @@ class SettingsPage extends StatelessWidget {
                       const SizedBox(height: 22),
                       Text('播放', style: Theme.of(context).textTheme.titleLarge),
                       const SizedBox(height: 9),
+                      SurfacePanel(
+                        child: _LibraryTile(
+                          icon: Icons.download_rounded,
+                          title: '缓存管理',
+                          onTap: () => context.push('/audio-cache'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       const SurfacePanel(
                         child: _LibraryTile(
                           icon: Icons.graphic_eq_rounded,
@@ -1089,12 +1108,14 @@ class TrackRow extends StatelessWidget {
     this.onMore,
     this.current = false,
     this.trailing,
+    this.action,
   });
   final Track track;
   final VoidCallback? onTap;
   final VoidCallback? onMore;
   final bool current;
   final Widget? trailing;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) => ListTile(
@@ -1146,8 +1167,33 @@ class TrackRow extends StatelessWidget {
                 icon: const Icon(Icons.more_horiz_rounded),
                 onPressed: onMore,
               ),
+            ?action,
           ],
         ),
+  );
+}
+
+class _CacheAudioButton extends StatelessWidget {
+  const _CacheAudioButton({
+    required this.cached,
+    required this.caching,
+    required this.onPressed,
+  });
+
+  final bool cached;
+  final bool caching;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: cached ? '已缓存' : (caching ? '正在缓存' : '缓存歌曲'),
+    onPressed: cached || caching ? null : onPressed,
+    icon: caching
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Icon(cached ? Icons.check_rounded : Icons.download_rounded),
   );
 }
 

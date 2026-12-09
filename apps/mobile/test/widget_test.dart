@@ -25,6 +25,7 @@ class FakeGateway implements MobileGateway {
   final _events = StreamController<Json>.broadcast();
   final requests = <Json>[];
   final pendingSearch = <String, Completer<Json>>{};
+  final cacheEntries = <Json>[];
 
   @override
   Stream<Json> get playback => _events.stream;
@@ -46,6 +47,21 @@ class FakeGateway implements MobileGateway {
             {'time_ms': 100000, 'text': '这一行跟随播放进度'},
           ],
         },
+      };
+    }
+    if (request['op'] == 'audio_cache_list') {
+      return {
+        'entries': [...cacheEntries],
+      };
+    }
+    if (request['op'] == 'clear_audio_cache') {
+      final bvids = request['bvids'] as List<Object?>?;
+      cacheEntries.removeWhere(
+        (song) =>
+            bvids == null || bvids.contains(object(song['track'])['bvid']),
+      );
+      return {
+        'entries': [...cacheEntries],
       };
     }
     return snapshot;
@@ -489,4 +505,86 @@ void main() {
     expect(controller.results.value.single.title, '海岸线');
     controller.dispose();
   });
+
+  testWidgets(
+    'search caches only the selected song without changing the queue',
+    (tester) async {
+      final gateway = FakeGateway();
+      final controller = MusicController(gateway);
+      await tester.pumpWidget(BiliMusicApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('搜索'));
+      await tester.pumpAndSettle();
+
+      final search = controller.search('海岸线');
+      gateway.pendingSearch['海岸线']!.complete({
+        'videos': [
+          coast,
+          {...coast, 'bvid': 'BV1GJ411x7h7', 'title': '另一首歌'},
+        ],
+      });
+      await search;
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('缓存歌曲').first);
+      await tester.pumpAndSettle();
+      expect(gateway.requests.last, {
+        'op': 'cache_audio',
+        'bvid': coast['bvid'],
+      });
+      expect(find.byTooltip('已缓存'), findsOneWidget);
+      expect(find.byTooltip('缓存歌曲'), findsOneWidget);
+      expect(controller.snapshot.value.queue, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'cache management clears selected songs and confirms clearing all',
+    (tester) async {
+      final gateway = FakeGateway();
+      gateway.cacheEntries.addAll([
+        {'track': coast, 'size': 1048576},
+        {
+          'track': {...coast, 'bvid': 'BV1GJ411x7h7', 'title': '另一首缓存'},
+          'size': 1048576,
+        },
+      ]);
+      await tester.pumpWidget(
+        BiliMusicApp(controller: MusicController(gateway)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('设置'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('缓存管理'),
+        160,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.ensureVisible(find.text('缓存管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('缓存管理'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 首 · 2.0 MB'), findsOneWidget);
+      await tester.tap(find.text('海岸线'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清理所选（1）'));
+      await tester.pumpAndSettle();
+      expect(gateway.requests.last, {
+        'op': 'clear_audio_cache',
+        'bvids': [coast['bvid']],
+      });
+      expect(find.text('海岸线'), findsNothing);
+      expect(find.text('另一首缓存'), findsOneWidget);
+
+      await tester.tap(find.text('清空全部'));
+      await tester.pumpAndSettle();
+      expect(find.text('清空全部歌曲缓存？'), findsOneWidget);
+      expect(gateway.cacheEntries.length, 1);
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      expect(gateway.requests.last, {'op': 'clear_audio_cache'});
+      expect(find.text('暂无缓存的歌曲。'), findsOneWidget);
+    },
+  );
 }

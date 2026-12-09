@@ -33,6 +33,7 @@ private func core(_ request: Json) -> Json {
 final class BiliMusicPlayer: NSObject, MobileHostApi {
   private let store = DispatchQueue(label: "cn.tzy.bilimusic.state")
   private let network = DispatchQueue(label: "cn.tzy.bilimusic.source", attributes: .concurrent)
+  private let cacheNetwork = DispatchQueue(label: "cn.tzy.bilimusic.audio-cache")
   private let player = AVPlayer()
   private lazy var widgetDefaults = NowPlayingWidgetState.defaults()
   private var lastWidgetState: NowPlayingWidgetState?
@@ -145,6 +146,13 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   private func perform(_ request: Json, completion: ((Json) -> Void)? = nil) {
     guard initialization["ok"] as? Bool == true else { completion?(initialization); return }
     let op = request["op"] as? String ?? ""
+    if ["cache_audio", "audio_cache_list", "clear_audio_cache"].contains(op) {
+      cacheNetwork.async {
+        let response = core(request)
+        DispatchQueue.main.async { completion?(response) }
+      }
+      return
+    }
     if op.hasPrefix("lan_") {
       network.async {
         let response = core(request)

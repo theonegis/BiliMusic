@@ -1105,6 +1105,16 @@ impl Player {
     ) -> AnyElement {
         let input = video.bvid.clone();
         let play_input = input.clone();
+        let cache_input = input.clone();
+        let caching = self.caching_audio.contains(&input);
+        let cached = video.cached || self.cached_audio.contains(&input);
+        let (cache_icon, cache_label) = if cached {
+            ("icons/check.svg", "已缓存")
+        } else if caching {
+            ("icons/loader-circle.svg", "正在缓存")
+        } else {
+            ("bili/download.svg", "缓存歌曲")
+        };
         row()
             .h(px(56.))
             .gap(px(11.))
@@ -1139,6 +1149,16 @@ impl Player {
                         );
                     },
                 )),
+            )
+            .child(
+                control(("cache-video", index), cache_icon, cache_label)
+                    .flex_shrink_0()
+                    .disabled(caching || cached)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.cache_audio(cache_input.clone(), cx)
+                        }),
+                    ),
             )
             .into_any_element()
     }

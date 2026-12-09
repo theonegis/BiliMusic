@@ -225,6 +225,8 @@ pub(crate) enum Request {
     },
     Detail {
         input: String,
+        #[serde(default)]
+        prefer_cached: bool,
     },
     Stream {
         track: Track,
@@ -236,6 +238,14 @@ pub(crate) enum Request {
     },
     Lyrics {
         track: Track,
+    },
+    CacheAudio {
+        bvid: String,
+    },
+    AudioCacheList,
+    ClearAudioCache {
+        #[serde(default)]
+        bvids: Option<Vec<String>>,
     },
     PlayNow {
         track: Track,

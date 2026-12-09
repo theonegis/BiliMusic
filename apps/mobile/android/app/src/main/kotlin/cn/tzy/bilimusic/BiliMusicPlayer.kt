@@ -67,6 +67,7 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
     private val main = Handler(Looper.getMainLooper())
     private val store = Executors.newSingleThreadExecutor()
     private val network = Executors.newFixedThreadPool(3)
+    private val cacheNetwork = Executors.newSingleThreadExecutor()
     private val accounts = Executors.newSingleThreadExecutor()
     private val accountVault = AccountVault(context)
     private var accountPersistent = false
@@ -213,6 +214,10 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
 
     private fun perform(request: JSONObject, callback: ((JSONObject) -> Unit)? = null) {
         when (val op = request.optString("op")) {
+            "cache_audio", "audio_cache_list", "clear_audio_cache" -> cacheNetwork.execute {
+                val result = callCore(request)
+                main.post { callback?.invoke(result) }
+            }
             "lan_status", "lan_pair", "lan_sync", "lan_forget" -> network.execute {
                 val result = callCore(request)
                 main.post {

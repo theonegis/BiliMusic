@@ -72,6 +72,10 @@ class BiliMusicApp extends HookWidget {
             builder: (_, _) => SettingsPage(controller),
           ),
           GoRoute(
+            path: '/audio-cache',
+            builder: (_, _) => AudioCachePage(controller),
+          ),
+          GoRoute(
             path: '/lan-sync',
             builder: (_, _) => LanSyncPage(controller.lan),
           ),

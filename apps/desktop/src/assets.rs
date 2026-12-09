@@ -65,6 +65,9 @@ impl AssetSource for Assets {
                 ))));
             }
             "bili/brand.svg" => r#"<path d="M2 12h4l2-5 3 10 3-12 3 9 2-2h3"/>"#,
+            "bili/download.svg" => {
+                r#"<path d="M12 3v12m-4-4 4 4 4-4M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>"#
+            }
             "bili/broom.svg" => {
                 r#"<path d="m10 10 7.5-7.5a1.4 1.4 0 0 1 2 2L12 12M9 9l6 6-3.5 6.5A13 13 0 0 1 2.5 12.5L9 9Zm-2 1.2 6.8 6.8M5.1 17.9l4.7-4.7m-2 7.2 4.6-4.6"/>"#
             }

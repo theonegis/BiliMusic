@@ -1,4 +1,5 @@
 mod activity;
+mod audio_cache;
 mod auth;
 mod favorites;
 mod lan;
@@ -85,6 +86,7 @@ pub struct Engine {
 struct Inner {
     storage: Mutex<Storage>,
     provider: provider::Bilibili,
+    audio_cache: audio_cache::AudioCache,
     lan: lan::Lan,
     lyric_dir: std::path::PathBuf,
 }
@@ -118,6 +120,7 @@ impl Engine {
             inner: Arc::new(Inner {
                 storage: Mutex::new(Storage::open(data_dir)?),
                 provider: provider::Bilibili::new(store)?,
+                audio_cache: audio_cache::AudioCache::new(data_dir),
                 lan: lan::Lan::default(),
                 lyric_dir: data_dir.join("lyrics"),
             }),
@@ -190,9 +193,36 @@ impl Engine {
                 let track = provider.resolve_library_item_for(&session, &item)?;
                 Ok(json!({"track": track, "position_ms": item.position_ms.max(0)}))
             }
-            Request::Search { query, page } => self.inner.provider.search(&query, page),
-            Request::Detail { input } => self.inner.provider.detail(&input),
-            Request::Stream { track, skip } => self.inner.provider.stream(&track, skip),
+            Request::Search { query, page } => self.search(&query, page),
+            Request::Detail {
+                input,
+                prefer_cached,
+            } => {
+                let cached = self.inner.audio_cache.detail(input.trim());
+                if prefer_cached && let Some(detail) = cached {
+                    return Ok(detail);
+                }
+                self.inner
+                    .provider
+                    .detail(&input)
+                    .or_else(|error| cached.ok_or(error))
+            }
+            Request::Stream { track, skip } => {
+                track.validate()?;
+                if let Some(stream) = self.inner.audio_cache.stream(&track) {
+                    if skip == 0 {
+                        return Ok(stream);
+                    }
+                    return self.inner.provider.stream(&track, skip - 1);
+                }
+                self.inner.provider.stream(&track, skip)
+            }
+            Request::CacheAudio { bvid } => self.cache_audio(&bvid),
+            Request::AudioCacheList => self.inner.audio_cache.list(),
+            Request::ClearAudioCache { bvids } => {
+                self.inner.audio_cache.clear(bvids.as_deref())?;
+                self.inner.audio_cache.list()
+            }
             Request::VideoStream { track } => self.inner.provider.video_stream(&track),
             Request::Lyrics { track } => {
                 track.validate()?;
@@ -209,6 +239,41 @@ impl Engine {
             | Request::LanForget { .. } => self.inner.lan.dispatch(&self.inner, request),
             state_request => self.update_library(state_request),
         }
+    }
+
+    fn search(&self, query: &str, page: u32) -> Result<Value, CoreError> {
+        let cache = &self.inner.audio_cache;
+        let mut result = self
+            .inner
+            .provider
+            .search(query, page)
+            .or_else(|error| cache.search(query, page).ok_or(error))?;
+        if let Some(videos) = result["videos"].as_array_mut() {
+            for video in videos {
+                let cached = video["bvid"]
+                    .as_str()
+                    .is_some_and(|bvid| cache.contains(bvid));
+                video["cached"] = json!(cached);
+            }
+        }
+        Ok(result)
+    }
+
+    fn cache_audio(&self, bvid: &str) -> Result<Value, CoreError> {
+        if !model::is_bvid(bvid) {
+            return Err(CoreError::Invalid("这首歌没有可用的 B 站视频编号"));
+        }
+        let cache = &self.inner.audio_cache;
+        cache.ensure(bvid, || {
+            let detail = self.inner.provider.detail(bvid)?;
+            let track: Track = serde_json::from_value(detail["tracks"][0].clone())?;
+            if track.bvid != bvid || track.local_path.is_some() {
+                return Err(CoreError::Source("没有找到可缓存的音频"));
+            }
+            let stream = self.inner.provider.stream(&track, 0)?;
+            Ok((track, stream))
+        })?;
+        Ok(json!({"bvid": bvid, "cached": true}))
     }
 
     fn remote_read(

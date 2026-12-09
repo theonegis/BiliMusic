@@ -424,6 +424,11 @@ fn fetch(
     if !active() {
         return Err(ServiceError::new("canceled", "已取消加载。"));
     }
+    if let Some(path) = &stream.cached_path {
+        let file =
+            File::open(path).map_err(|_| ServiceError::new("file", "本机音频缓存不可用。"))?;
+        return decode(file, stream.quality.clone(), duration_ms);
+    }
     let url = reqwest::Url::parse(&stream.url)
         .map_err(|_| ServiceError::new("media_url", "音频链接无效。"))?;
     if url.scheme() != "https" {

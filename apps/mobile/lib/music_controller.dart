@@ -33,6 +33,7 @@ class Track {
   bool sameAs(Track track) => bvid == track.bvid && cid == track.cid;
   bool get hasVideo =>
       json['local_path'] == null && bvid.startsWith('BV') && cid > 0;
+  bool get cached => json['cached'] == true;
 }
 
 class QueueEntry {
@@ -42,6 +43,15 @@ class QueueEntry {
 
   final int id;
   final Track track;
+}
+
+class CachedSong {
+  CachedSong(Json json)
+    : track = Track.fromJson(object(json['track'])),
+      size = json['size'] as int? ?? 0;
+
+  final Track track;
+  final int size;
 }
 
 class Playlist {
@@ -136,6 +146,8 @@ class MusicController {
   final query = signal('');
   final searching = signal(false);
   final hasMore = signal(false);
+  final cachingAudio = signal<Set<String>>({});
+  final cachedAudio = signal<Set<String>>({});
 
   StreamSubscription<Json>? _subscription;
   int _searchId = 0;
@@ -224,6 +236,54 @@ class MusicController {
   Future<TrackDetail> detail(String input) async =>
       TrackDetail(await _gateway.call({'op': 'detail', 'input': input}));
 
+  Future<void> cacheAudio(Track track) async {
+    final bvid = track.bvid;
+    if (track.cached ||
+        cachedAudio.value.contains(bvid) ||
+        cachingAudio.value.contains(bvid)) {
+      return;
+    }
+    cachingAudio.value = {...cachingAudio.value, bvid};
+    resultError.value = null;
+    try {
+      await _gateway.call({'op': 'cache_audio', 'bvid': bvid});
+      if (!_disposed) cachedAudio.value = {...cachedAudio.value, bvid};
+    } catch (failure) {
+      if (!_disposed) resultError.value = failure.toString();
+    } finally {
+      if (!_disposed) {
+        cachingAudio.value = {...cachingAudio.value}..remove(bvid);
+      }
+    }
+  }
+
+  Future<List<CachedSong>> listAudioCache() async {
+    final data = await _gateway.call({'op': 'audio_cache_list'});
+    return records(data['entries'], CachedSong.new);
+  }
+
+  Future<List<CachedSong>> clearAudioCache(Set<String>? bvids) async {
+    final data = await _gateway.call({
+      'op': 'clear_audio_cache',
+      if (bvids != null) 'bvids': bvids.toList(),
+    });
+    final entries = records(data['entries'], CachedSong.new);
+    if (!_disposed) {
+      final remaining = entries.map((song) => song.track.bvid).toSet();
+      batch(() {
+        cachedAudio.value = remaining;
+        results.value = [
+          for (final track in results.value)
+            Track.fromJson({
+              ...track.json,
+              'cached': remaining.contains(track.bvid),
+            }),
+        ];
+      });
+    }
+    return entries;
+  }
+
   Future<Json> lyrics(Track track) async => object(
     (await _gateway.call({'op': 'lyrics', 'track': track.json}))['lyrics'],
   );
@@ -285,6 +345,8 @@ class MusicController {
       query,
       searching,
       hasMore,
+      cachingAudio,
+      cachedAudio,
     ]) {
       state.dispose();
     }

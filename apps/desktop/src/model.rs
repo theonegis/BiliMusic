@@ -94,6 +94,8 @@ pub(crate) struct Video {
     pub title: String,
     pub artist: String,
     pub duration_ms: i64,
+    #[serde(default)]
+    pub cached: bool,
     pub cover_url: String,
 }
 
@@ -114,6 +116,8 @@ pub(crate) struct Stream {
     pub url: String,
     pub headers: std::collections::HashMap<String, String>,
     pub quality: String,
+    #[serde(default)]
+    pub cached_path: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]

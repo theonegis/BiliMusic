@@ -19,6 +19,10 @@ const COOKIE_NAMES: [&str; 4] = ["SESSDATA", "DedeUserID", "DedeUserID__ckMd5", 
 pub trait AccountStore: Send + Sync {
     fn load(&self) -> Result<Option<String>, CoreError>;
     fn store(&self, value: Option<&str>) -> Result<(), CoreError>;
+
+    fn load_legacy(&self, _allow_interaction: bool) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -152,6 +156,12 @@ impl State {
         self.persistent = false;
     }
 
+    fn use_saved(&mut self, credential: Credential) {
+        self.replace(Some(credential));
+        self.stored = true;
+        self.persistent = true;
+    }
+
     fn status(&self) -> Value {
         if let Some(session) = &self.session {
             json!({"status":"logged_in","account":&session.account,"persistent":self.persistent})
@@ -188,17 +198,52 @@ impl Auth {
         let mut state = self.state.lock().map_err(|_| CoreError::SecureStorage)?;
         if !state.loaded {
             state.loaded = true;
-            if let Some(vault) = &self.vault
-                && let Ok(Some(value)) = vault.load()
-            {
-                state.stored = true;
-                if let Ok(credential) = Credential::decode(&value) {
-                    state.replace(Some(credential));
-                    state.persistent = true;
+            if let Some(vault) = &self.vault {
+                match vault.load() {
+                    Ok(Some(value)) => {
+                        state.stored = true;
+                        if let Ok(credential) = Credential::decode(&value) {
+                            state.use_saved(credential);
+                        }
+                    }
+                    Ok(None) => {
+                        if let Ok(Some(value)) = vault.load_legacy(false)
+                            && let Ok(credential) = Credential::decode(&value)
+                            && vault.store(Some(&value)).is_ok()
+                        {
+                            state.use_saved(credential);
+                        }
+                    }
+                    Err(_) => {}
                 }
             }
         }
         Ok(state)
+    }
+
+    pub fn try_legacy_login(&self) -> Result<(), CoreError> {
+        let state = self.state()?;
+        if state.session.is_some() || state.stored || state.expired {
+            return Ok(());
+        }
+        let revision = state.revision;
+        let serial = state.serial;
+        drop(state);
+
+        let Some(vault) = &self.vault else {
+            return Ok(());
+        };
+        let Some(value) = vault.load_legacy(true)? else {
+            return Ok(());
+        };
+        let credential = Credential::decode(&value)?;
+        let mut state = self.state()?;
+        if state.revision != revision || state.serial != serial {
+            return Err(account_changed());
+        }
+        vault.store(Some(&value))?;
+        state.use_saved(credential);
+        Ok(())
     }
 
     pub fn reserve(&self) -> Result<String, CoreError> {
@@ -489,6 +534,67 @@ mod tests {
             HeaderValue::from_static("unrelated=ignored; Secure"),
         );
         Cookies::read(&headers).unwrap()
+    }
+
+    #[test]
+    fn legacy_login_migrates_silently_when_available_or_at_an_explicit_login() {
+        struct LegacyVault {
+            current: Vault,
+            saved: String,
+            requires_interaction: bool,
+            attempts: Mutex<Vec<bool>>,
+        }
+
+        impl AccountStore for LegacyVault {
+            fn load(&self) -> Result<Option<String>, CoreError> {
+                self.current.load()
+            }
+
+            fn store(&self, value: Option<&str>) -> Result<(), CoreError> {
+                self.current.store(value)
+            }
+
+            fn load_legacy(&self, allow_interaction: bool) -> Result<Option<String>, CoreError> {
+                self.attempts.lock().unwrap().push(allow_interaction);
+                Ok((!self.requires_interaction || allow_interaction).then(|| self.saved.clone()))
+            }
+        }
+
+        for requires_interaction in [false, true] {
+            let value = serde_json::to_string(&Credential {
+                account: Account {
+                    uid: 42,
+                    name: "示例用户".into(),
+                },
+                cookies: cookies(),
+            })
+            .unwrap();
+            let vault = Arc::new(LegacyVault {
+                current: Vault::default(),
+                saved: value,
+                requires_interaction,
+                attempts: Mutex::new(Vec::new()),
+            });
+            let auth = Auth::new(Some(vault.clone()));
+            assert_eq!(
+                auth.credential(false).unwrap().is_some(),
+                !requires_interaction
+            );
+            assert_eq!(*vault.attempts.lock().unwrap(), [false]);
+            if requires_interaction {
+                assert_eq!(auth.status().unwrap()["status"], "guest");
+                auth.try_legacy_login().unwrap();
+            }
+            let reopened = Auth::new(Some(vault.clone()));
+            assert_eq!(reopened.status().unwrap()["persistent"], true);
+            assert_eq!(reopened.status().unwrap()["account"]["uid"], 42);
+            let expected = if requires_interaction {
+                vec![false, true]
+            } else {
+                vec![false]
+            };
+            assert_eq!(*vault.attempts.lock().unwrap(), expected);
+        }
     }
 
     #[test]

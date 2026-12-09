@@ -158,6 +158,7 @@ pub(crate) enum Request {
         device_id: Option<String>,
     },
     AuthStatus,
+    AuthTryLegacy,
     AuthStart,
     AuthPoll {
         attempt_id: String,

@@ -1,109 +1,187 @@
 use bilimusic_core::{AccountStore, CoreError};
+use std::{
+    fs::{self, DirBuilder, File, Metadata, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
 
-pub(crate) struct SystemAccountStore;
+const SESSION_FILE: &str = "bilibili-session.json";
+const LEGACY_RETIRED: &str = "legacy-session-retired";
+const MAX_SESSION_BYTES: usize = 10_000;
 
-impl AccountStore for SystemAccountStore {
-    fn load(&self) -> Result<Option<String>, CoreError> {
-        native::load()
-    }
-
-    fn store(&self, value: Option<&str>) -> Result<(), CoreError> {
-        native::store(value)
-    }
+pub(crate) struct DesktopAccountStore {
+    directory: PathBuf,
 }
 
-#[cfg(target_os = "macos")]
-mod native {
-    use super::CoreError;
-    use security_framework::os::macos::keychain::SecKeychain;
-    use security_framework::passwords::{
-        PasswordOptions, delete_generic_password, generic_password, set_generic_password,
-    };
-    use std::sync::Mutex;
-
-    const SERVICE: &str = "cn.tzy.bilimusic.desktop.bilibili";
-    const ACCOUNT: &str = "default";
-    const ITEM_NOT_FOUND: i32 = -25300; // errSecItemNotFound
-    static KEYCHAIN: Mutex<()> = Mutex::new(());
-
-    pub(super) fn load() -> Result<Option<String>, CoreError> {
-        without_keychain_prompt(|| {
-            match generic_password(PasswordOptions::new_generic_password(SERVICE, ACCOUNT)) {
-                Ok(bytes) => String::from_utf8(bytes)
-                    .map(Some)
-                    .map_err(|_| CoreError::SecureStorage),
-                Err(error) if error.code() == ITEM_NOT_FOUND => Ok(None),
-                Err(_) => Err(CoreError::SecureStorage),
-            }
-        })
-    }
-
-    fn without_keychain_prompt<T>(
-        read: impl FnOnce() -> Result<T, CoreError>,
-    ) -> Result<T, CoreError> {
-        // The file-based macOS keychain uses a process-wide interaction setting.
-        // Serialize reads with writes and restore the previous setting on exit.
-        let _keychain = KEYCHAIN.lock().map_err(|_| CoreError::SecureStorage)?;
-        let _interaction = if SecKeychain::user_interaction_allowed()
-            .map_err(|_| CoreError::SecureStorage)?
-        {
-            Some(SecKeychain::disable_user_interaction().map_err(|_| CoreError::SecureStorage)?)
-        } else {
-            None
-        };
-        read()
-    }
-
-    pub(super) fn store(value: Option<&str>) -> Result<(), CoreError> {
-        let _keychain = KEYCHAIN.lock().map_err(|_| CoreError::SecureStorage)?;
-        match value {
-            Some(value) => set_generic_password(SERVICE, ACCOUNT, value.as_bytes())
-                .map_err(|_| CoreError::SecureStorage),
-            None => match delete_generic_password(SERVICE, ACCOUNT) {
-                Ok(()) => Ok(()),
-                Err(error) if error.code() == ITEM_NOT_FOUND => Ok(()),
-                Err(_) => Err(CoreError::SecureStorage),
-            },
+impl DesktopAccountStore {
+    pub(crate) fn new(data_directory: &Path) -> Self {
+        Self {
+            directory: data_directory.join("account"),
         }
     }
 
-    #[cfg(test)]
-    #[test]
-    fn background_keychain_reads_disable_interaction_and_restore_it_after_an_error() {
-        let originally_allowed = SecKeychain::user_interaction_allowed().unwrap();
-        let result = without_keychain_prompt(|| {
-            assert!(!SecKeychain::user_interaction_allowed().unwrap());
-            Err::<(), _>(CoreError::SecureStorage)
-        });
+    fn private_directory(&self) -> Result<bool, CoreError> {
+        match missing_as_none(fs::symlink_metadata(&self.directory))? {
+            Some(metadata) if metadata.is_dir() && private(&metadata) => Ok(true),
+            Some(_) => Err(CoreError::SecureStorage),
+            None => Ok(false),
+        }
+    }
 
-        assert!(matches!(result, Err(CoreError::SecureStorage)));
-        assert_eq!(
-            SecKeychain::user_interaction_allowed().unwrap(),
-            originally_allowed
-        );
+    fn ensure_directory(&self) -> Result<(), CoreError> {
+        let mut builder = DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&self.directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(CoreError::SecureStorage),
+        }
+        if !self.private_directory()? {
+            return Err(CoreError::SecureStorage);
+        }
+        Ok(())
+    }
+
+    fn remove_session(&self) -> Result<(), CoreError> {
+        if !self.private_directory()? {
+            return Ok(());
+        }
+        // Remember the deletion so the legacy vault cannot restore a signed-out account.
+        let marker = self.directory.join(LEGACY_RETIRED);
+        match OpenOptions::new().write(true).create_new(true).open(marker) {
+            Ok(file) => file.sync_all().map_err(|_| CoreError::SecureStorage)?,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(CoreError::SecureStorage),
+        }
+        missing_as_none(fs::remove_file(self.directory.join(SESSION_FILE)))?;
+        Ok(())
+    }
+}
+
+impl AccountStore for DesktopAccountStore {
+    fn load(&self) -> Result<Option<String>, CoreError> {
+        if !self.private_directory()? {
+            return Ok(None);
+        }
+        let path = self.directory.join(SESSION_FILE);
+        let Some(metadata) = missing_as_none(fs::symlink_metadata(&path))? else {
+            return Ok(None);
+        };
+        if !metadata.is_file() || !private(&metadata) {
+            return Err(CoreError::SecureStorage);
+        }
+        let mut bytes = Vec::new();
+        File::open(path)
+            .and_then(|file| {
+                file.take((MAX_SESSION_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|_| CoreError::SecureStorage)?;
+        if bytes.len() > MAX_SESSION_BYTES {
+            return Err(CoreError::SecureStorage);
+        }
+        String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| CoreError::SecureStorage)
+    }
+
+    fn load_legacy(&self, allow_interaction: bool) -> Result<Option<String>, CoreError> {
+        if self.private_directory()?
+            && missing_as_none(fs::symlink_metadata(self.directory.join(LEGACY_RETIRED)))?.is_some()
+        {
+            return Ok(None);
+        }
+        legacy::load(allow_interaction)
+    }
+
+    fn store(&self, value: Option<&str>) -> Result<(), CoreError> {
+        let Some(value) = value else {
+            return self.remove_session();
+        };
+        if value.len() > MAX_SESSION_BYTES {
+            return Err(CoreError::SecureStorage);
+        }
+        self.ensure_directory()?;
+        let mut staged =
+            NamedTempFile::new_in(&self.directory).map_err(|_| CoreError::SecureStorage)?;
+        staged
+            .write_all(value.as_bytes())
+            .map_err(|_| CoreError::SecureStorage)?;
+        staged
+            .as_file()
+            .sync_all()
+            .map_err(|_| CoreError::SecureStorage)?;
+        staged
+            .persist(self.directory.join(SESSION_FILE))
+            .map_err(|_| CoreError::SecureStorage)?;
+        Ok(())
+    }
+}
+
+fn missing_as_none<T>(result: io::Result<T>) -> Result<Option<T>, CoreError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(CoreError::SecureStorage),
+    }
+}
+
+#[cfg(unix)]
+fn private(metadata: &Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o077 == 0
+}
+
+#[cfg(windows)]
+fn private(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // The file inherits the profile's ACL. Reject junctions and other reparse points.
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+
+#[cfg(target_os = "macos")]
+mod legacy {
+    use super::CoreError;
+    use security_framework::passwords::get_generic_password;
+
+    pub(super) fn load(allow_interaction: bool) -> Result<Option<String>, CoreError> {
+        // The file-based Keychain can prompt even in a non-interactive lookup.
+        if !allow_interaction {
+            return Ok(None);
+        }
+        match get_generic_password("cn.tzy.bilimusic.desktop.bilibili", "default") {
+            Ok(value) => String::from_utf8(value)
+                .map(Some)
+                .map_err(|_| CoreError::SecureStorage),
+            Err(error) if error.code() == -25300 => Ok(None),
+            Err(_) => Err(CoreError::SecureStorage),
+        }
     }
 }
 
 #[cfg(target_os = "windows")]
-mod native {
+mod legacy {
     use super::CoreError;
-    use std::{iter, ptr, slice};
+    use std::{ptr, slice};
     use windows_sys::Win32::{
         Foundation::{ERROR_NOT_FOUND, GetLastError},
-        Security::Credentials::{
-            CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
-            CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
-        },
+        Security::Credentials::{CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW},
     };
 
     fn target() -> Vec<u16> {
         "cn.tzy.bilimusic.desktop.bilibili"
             .encode_utf16()
-            .chain(iter::once(0))
+            .chain([0])
             .collect()
     }
 
-    pub(super) fn load() -> Result<Option<String>, CoreError> {
+    pub(super) fn load(_: bool) -> Result<Option<String>, CoreError> {
         let target = target();
         let mut credential = ptr::null_mut();
         // CredReadW allocates the credential and its blob as one buffer.
@@ -128,45 +206,12 @@ mod native {
             result
         }
     }
-
-    pub(super) fn store(value: Option<&str>) -> Result<(), CoreError> {
-        let mut target = target();
-        let Some(value) = value else {
-            return unsafe {
-                if CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) != 0
-                    || GetLastError() == ERROR_NOT_FOUND
-                {
-                    Ok(())
-                } else {
-                    Err(CoreError::SecureStorage)
-                }
-            };
-        };
-
-        if value.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
-            return Err(CoreError::SecureStorage);
-        }
-        let credential = CREDENTIALW {
-            Type: CRED_TYPE_GENERIC,
-            TargetName: target.as_mut_ptr(),
-            CredentialBlobSize: value.len() as u32,
-            CredentialBlob: value.as_ptr().cast_mut(),
-            Persist: CRED_PERSIST_LOCAL_MACHINE,
-            ..Default::default()
-        };
-        // CredWriteW reads the descriptor and the blob synchronously.
-        if unsafe { CredWriteW(&credential, 0) } == 0 {
-            return Err(CoreError::SecureStorage);
-        }
-        Ok(())
-    }
 }
 
 #[cfg(target_os = "linux")]
-mod native {
+mod legacy {
     use super::CoreError;
     use std::{
-        io::Write,
         process::{Child, Command, Output, Stdio},
         thread,
         time::{Duration, Instant},
@@ -210,72 +255,73 @@ mod native {
         }
     }
 
-    fn not_found(output: &Output) -> bool {
-        output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty()
-    }
-
-    pub(super) fn load() -> Result<Option<String>, CoreError> {
-        let child = command()
-            .arg("lookup")
-            .args(ATTRIBUTES)
-            .spawn()
-            .map_err(|_| CoreError::SecureStorage)?;
-        let output = collect(child)?;
-        if not_found(&output) {
-            return Ok(None);
-        }
-        if !output.status.success() {
-            return Err(CoreError::SecureStorage);
-        }
-        String::from_utf8(output.stdout)
-            .map(|value| Some(value.trim_end_matches(['\r', '\n']).to_owned()))
-            .map_err(|_| CoreError::SecureStorage)
-    }
-
-    pub(super) fn store(value: Option<&str>) -> Result<(), CoreError> {
-        let Some(value) = value else {
-            let child = command()
-                .arg("clear")
+    pub(super) fn load(allow_interaction: bool) -> Result<Option<String>, CoreError> {
+        let operation = if allow_interaction {
+            "lookup"
+        } else {
+            "search"
+        };
+        let output = collect(
+            command()
+                .arg(operation)
                 .args(ATTRIBUTES)
                 .spawn()
-                .map_err(|_| CoreError::SecureStorage)?;
-            let output = collect(child)?;
-            return if output.status.success() || not_found(&output) {
-                Ok(())
-            } else {
-                Err(CoreError::SecureStorage)
-            };
-        };
-        let mut child = command()
-            .args(["store", "--label=BiliMusic Bilibili account"])
-            .args(ATTRIBUTES)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| CoreError::SecureStorage)?;
-        let mut stdin = child.stdin.take().expect("secret-tool stdin was piped");
-        thread::scope(|scope| {
-            let writer = scope.spawn(move || stdin.write_all(value.as_bytes()));
-            let result = collect(child);
-            let written = writer.join().map_err(|_| CoreError::SecureStorage)?;
-            if !result?.status.success() || written.is_err() {
-                return Err(CoreError::SecureStorage);
-            }
-            Ok(())
-        })
+                .map_err(|_| CoreError::SecureStorage)?,
+        )?;
+        if output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+            return Ok(None);
+        }
+        if !output.status.success() || output.stdout.len() > 16_384 {
+            return Err(CoreError::SecureStorage);
+        }
+        let text = String::from_utf8(output.stdout).map_err(|_| CoreError::SecureStorage)?;
+        if allow_interaction {
+            return Ok(Some(text.trim_end_matches(['\r', '\n']).to_owned()));
+        }
+        // Without --unlock, secret-tool only returns accessible secrets.
+        Ok(text
+            .lines()
+            .find_map(|line| line.strip_prefix("secret = "))
+            .filter(|secret| !secret.is_empty())
+            .map(str::to_owned))
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-mod native {
-    use super::CoreError;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    pub(super) fn load() -> Result<Option<String>, CoreError> {
-        Err(CoreError::SecureStorage)
-    }
+    #[test]
+    fn saved_account_survives_restart_and_logout_retires_legacy_credentials() {
+        let data = tempfile::tempdir().unwrap();
+        let store = DesktopAccountStore::new(data.path());
+        assert_eq!(store.load().unwrap(), None);
+        store.store(Some("initial session")).unwrap();
+        store.store(Some("updated session")).unwrap();
 
-    pub(super) fn store(_: Option<&str>) -> Result<(), CoreError> {
-        Err(CoreError::SecureStorage)
+        let reopened = DesktopAccountStore::new(data.path());
+        assert_eq!(reopened.load().unwrap().as_deref(), Some("updated session"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = reopened.directory.join(SESSION_FILE);
+            assert_eq!(
+                fs::metadata(&reopened.directory)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(matches!(reopened.load(), Err(CoreError::SecureStorage)));
+        }
+        reopened.store(None).unwrap();
+        assert_eq!(reopened.load().unwrap(), None);
+        assert_eq!(reopened.load_legacy(true).unwrap(), None);
     }
 }

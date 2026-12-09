@@ -1469,7 +1469,7 @@ impl Player {
                     this.login.sign_out(&this.engine, &this.tx);
                     cx.notify();
                 })),
-            Flow::Idle => label("account-start-login", "扫码登录")
+            Flow::Idle => label("account-start-login", "登录哔哩哔哩")
                 .primary()
                 .disabled(self.login.checking || self.login.awaiting_code)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1496,7 +1496,7 @@ impl Player {
                     .child(div().flex_shrink_0().child(action)),
             )
             .when(matches!(self.login.flow, Flow::Starting), |panel| {
-                panel.child(muted("正在获取登录二维码…", color))
+                panel.child(muted("正在检查登录状态…", color))
             })
             .when(
                 matches!(self.login.flow, Flow::Idle) && self.login.awaiting_code,

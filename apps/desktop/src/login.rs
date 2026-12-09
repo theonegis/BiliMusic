@@ -92,6 +92,7 @@ pub(crate) struct Reply {
 
 enum Response {
     Status(Result<StatusResponse, ServiceError>),
+    Restored(StatusResponse),
     Started(Result<CodeResponse, ServiceError>),
     Polled(Result<StatusResponse, ServiceError>),
     SignedOut(Result<StatusResponse, ServiceError>),
@@ -168,7 +169,7 @@ impl Login {
     }
 
     pub(crate) fn receive(&mut self, reply: Reply, engine: &Engine, replies: &ReplySender) -> bool {
-        let started = matches!(reply.response, Response::Started(_));
+        let started = matches!(reply.response, Response::Started(_) | Response::Restored(_));
         if started {
             self.awaiting_code = false;
         }
@@ -185,6 +186,10 @@ impl Login {
                     Ok(status) => self.set_session(status),
                     Err(error) => self.message = Some(error.message),
                 }
+            }
+            Response::Restored(status) => {
+                self.flow = Flow::Idle;
+                self.set_session(status);
             }
             Response::Started(result) => match result {
                 Ok(code) => {
@@ -278,7 +283,14 @@ impl Login {
         thread::spawn(move || {
             let response = match job {
                 Job::Status => Response::Status(call(&engine, json!({"op":"auth_status"}))),
-                Job::Start => Response::Started(call(&engine, json!({"op":"auth_start"}))),
+                Job::Start => {
+                    match call::<StatusResponse>(&engine, json!({"op":"auth_try_legacy"})) {
+                        Ok(status) if matches!(status.status, Status::LoggedIn) => {
+                            Response::Restored(status)
+                        }
+                        _ => Response::Started(call(&engine, json!({"op":"auth_start"}))),
+                    }
+                }
                 Job::Poll(attempt) => Response::Polled(call(
                     &engine,
                     json!({"op":"auth_poll","attempt_id":attempt}),

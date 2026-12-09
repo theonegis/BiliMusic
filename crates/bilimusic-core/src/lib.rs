@@ -151,6 +151,10 @@ impl Engine {
     fn dispatch(&self, request: Request) -> Result<Value, CoreError> {
         match request {
             Request::AuthStatus => self.inner.provider.account_status(),
+            Request::AuthTryLegacy => {
+                self.inner.provider.auth.try_legacy_login()?;
+                self.inner.provider.account_status()
+            }
             Request::AuthStart => self.inner.provider.account_start(),
             Request::AuthPoll { attempt_id } => self.inner.provider.account_poll(&attempt_id),
             Request::AuthCancel { attempt_id } => self.inner.provider.auth.cancel(&attempt_id),

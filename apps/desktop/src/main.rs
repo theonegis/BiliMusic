@@ -1039,7 +1039,10 @@ fn main() {
     let opened = if data_override.is_some() {
         Engine::open(&data)
     } else {
-        Engine::open_with_account_store(&data, Arc::new(account_store::SystemAccountStore))
+        Engine::open_with_account_store(
+            &data,
+            Arc::new(account_store::DesktopAccountStore::new(&data)),
+        )
     };
     let engine = match opened {
         Ok(engine) => engine,

@@ -8,8 +8,10 @@ BiliMusic 是一款哔哩哔哩音频播放器。**非 B 站官方产品，仅�
 - 管理播放列表和本机歌单，收藏曲目、查看本机播放历史、恢复上次的播放进度。
 - 扫码登录 B 站后，可在音乐库浏览自己的收藏夹、稍后再看和 B 站观看历史。可以一次添加整个收藏夹到播放列表，也可以从观看历史中按原视频分段和进度续播。
 - 手机和电脑可在同一局域网配对，双向同步本机歌单、「喜欢」和播放列表中的 B 站曲目。
-- 桌面端可播放本地音频。点击播放栏左侧的封面可打开歌词页，当前歌词会随进度滚动。播放 B 站歌曲时，歌词页会尝试自动匹配歌词。已导入的 `.lrc` 文件优先显示，本地歌曲也会自动读取同名歌词文件。macOS 和 Windows 上的迷你播放器支持置顶。
-- 移动端支持系统媒体控件和主屏幕小组件。双端均可选择浅色、深色或跟随系统，并可在「设置 → 外观」独立选择九种主题色。
+- 桌面端可播放本地音频。点击播放栏左侧的封面可打开歌词页，当前歌词会随进度滚动。播放 B 站歌曲时，歌词页会尝试自动匹配歌词。已导入的 `.lrc` 文件优先显示，本地歌曲也会自动读取同名歌词文件。歌词与视频可在同一播放界面切换。macOS 和 Windows 上的迷你播放器支持置顶。
+- 桌面和手机可从歌曲菜单缓存音频，在「音乐库 → 已缓存」离线播放，或勾选曲目后清理缓存。
+- 桌面和手机都支持简体中文与 English。可选择浅色、深色或跟随系统，并在「设置 → 外观」独立选择九种主题色。桌面端也可选择界面字体。
+- 移动端支持系统媒体控件和主屏幕小组件。
 
 日常收听可以从「搜索」开始。B 站账号入口在「设置 → 哔哩哔哩账号」。可以播放哪些视频，由 B 站的访问权限决定。
 
@@ -27,14 +29,14 @@ BiliMusic 是一款哔哩哔哩音频播放器。**非 B 站官方产品，仅�
 
 ## 下载与使用
 
-从 [GitHub Releases](https://github.com/theonegis/BiliMusic/releases/latest) 下载适合设备的安装包。需要自行验证文件时，可以下载同一版本的 [SHA256SUMS.txt](https://github.com/theonegis/BiliMusic/releases/download/v0.2.0/SHA256SUMS.txt)。
+从 [GitHub Releases](https://github.com/theonegis/BiliMusic/releases/latest) 下载适合设备的安装包。需要自行验证文件时，可以下载同一版本的 [SHA256SUMS.txt](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/SHA256SUMS.txt)。
 
 | 平台 | 下载与安装 |
 | --- | --- |
-| macOS | [Apple Silicon DMG](https://github.com/theonegis/BiliMusic/releases/download/v0.2.0/bilimusic_0.2.0_macos_aarch64.dmg) · [Intel DMG](https://github.com/theonegis/BiliMusic/releases/download/v0.2.0/bilimusic_0.2.0_macos_x64.dmg)。打开 DMG 后将 BiliMusic 拖入「应用程序」。 |
-| Windows x64 | [Windows 安装程序](https://github.com/theonegis/BiliMusic/releases/download/v0.2.0/bilimusic_0.2.0_windows_x64_setup.exe)。运行安装程序后，从开始菜单启动。 |
-| Linux x64 | [Debian / Ubuntu DEB](https://github.com/theonegis/BiliMusic/releases/download/v0.2.0/bilimusic_0.2.0_linux_amd64.deb) · [Fedora 系 RPM](https://github.com/theonegis/BiliMusic/releases/download/v0.2.0/bilimusic_0.2.0_linux_x86_64.rpm)。可分别用 `sudo apt install ./文件名.deb` 或 `sudo dnf install ./文件名.rpm` 安装。 |
-| Android | [通用 APK](https://github.com/theonegis/BiliMusic/releases/download/v0.2.0/bilimusic_0.2.0_android_universal.apk)，适用于 Android 7 及以上的 ARM64 或 x86_64 设备。下载后在手机上打开 APK，按系统提示允许当前来源安装。 |
+| macOS | [Apple Silicon DMG](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_macos_aarch64.dmg) · [Intel DMG](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_macos_x64.dmg)。打开 DMG 后将 BiliMusic 拖入「应用程序」。 |
+| Windows x64 | [Windows 安装程序](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_windows_x64_setup.exe)。运行安装程序后，从开始菜单启动。 |
+| Linux x64 | [Debian / Ubuntu DEB](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_linux_amd64.deb) · [Fedora 系 RPM](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_linux_x86_64.rpm)。可分别用 `sudo apt install ./文件名.deb` 或 `sudo dnf install ./文件名.rpm` 安装。 |
+| Android | [通用 APK](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_android_universal.apk)，适用于 Android 7 及以上的 ARM64 或 x86_64 设备。下载后在手机上打开 APK，按系统提示允许当前来源安装。 |
 | iOS | [使用 Xcode 自行签名安装](apps/mobile/README.md#ios-真机自行签名安装)，需要 Mac 和 iOS 15 或更高版本的设备。 |
 
 macOS 安装包采用本地签名，Windows 安装程序未使用商业签名证书。首次启动遇到系统提示时，请先核对下载来源与校验值。macOS 可按 Apple 的说明为已验证的应用单独授权。 [Apple 支持](https://support.apple.com/zh-cn/102445)

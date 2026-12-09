@@ -618,8 +618,6 @@ class SearchPage extends HookWidget {
         final results = controller.results.value;
         final colors = _colors(context);
         final message = detailError.value ?? controller.resultError.value;
-        final caching = controller.cachingAudio.value;
-        final cached = controller.cachedAudio.value;
         return ListView(
           padding: _pageInsets(context),
           children: [
@@ -688,11 +686,16 @@ class SearchPage extends HookWidget {
                       TrackRow(
                         track,
                         onTap: () => open(track.bvid),
-                        action: _CacheAudioButton(
-                          cached: track.cached || cached.contains(track.bvid),
-                          caching: caching.contains(track.bvid),
-                          onPressed: () => controller.cacheAudio(track),
-                        ),
+                        action: track.canCacheAudio
+                            ? _CacheAudioButton(
+                                status: controller.audioCacheStatus(track),
+                                onPressed: () => _cacheAudioWithFeedback(
+                                  context,
+                                  controller,
+                                  track,
+                                ),
+                              )
+                            : null,
                       ),
                     ],
                   ],
@@ -1350,30 +1353,21 @@ class TrackRow extends StatelessWidget {
 }
 
 class _CacheAudioButton extends StatelessWidget {
-  const _CacheAudioButton({
-    required this.cached,
-    required this.caching,
-    required this.onPressed,
-  });
+  const _CacheAudioButton({required this.status, required this.onPressed});
 
-  final bool cached;
-  final bool caching;
+  final AudioCacheStatus status;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) => IconButton(
-    tooltip: cached
-        ? context.tr('已缓存', 'Cached')
-        : (caching
-              ? context.tr('正在缓存', 'Caching')
-              : context.tr('缓存歌曲', 'Cache track')),
-    onPressed: cached || caching ? null : onPressed,
-    icon: caching
+    tooltip: status.label(context),
+    onPressed: status == AudioCacheStatus.available ? onPressed : null,
+    icon: status == AudioCacheStatus.caching
         ? const SizedBox.square(
             dimension: 18,
             child: CircularProgressIndicator(strokeWidth: 2),
           )
-        : Icon(cached ? Icons.check_rounded : Icons.download_rounded),
+        : Icon(status.icon),
   );
 }
 

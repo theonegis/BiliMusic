@@ -75,140 +75,159 @@ Widget _sheetTitle(BuildContext context, String title, {Widget? action}) =>
       ),
     );
 
-Future<void> showQueue(BuildContext context, MusicController controller) =>
-    _sheet(
-      context,
-      (_) => SignalBuilder(
-        builder: (context) {
-          final state = controller.snapshot.value;
-          final rows = state.queue.indexed
+Future<void> showQueue(
+  BuildContext context,
+  MusicController controller,
+) => _sheet(
+  context,
+  (_) => SignalBuilder(
+    builder: (context) {
+      final state = controller.snapshot.value;
+      final rows = state.queue.indexed
           .where((item) => item.$2.id != state.currentId)
           .toList();
-          return Column(
-            children: [
-              _sheetTitle(
-                context,
-                context.tr('播放列表', 'Queue'),
-                action: TextButton(
-                  onPressed: state.queue.isEmpty
-                      ? null
-                      : () async {
-                          if (await _confirm(
-                            context,
-                            context.tr('清空播放列表？', 'Clear the queue?'),
-                          )) {
-                            await controller.command('clear_queue');
-                          }
-                        },
-                  child: Text(context.tr('清空', 'Clear')),
+      return Column(
+        children: [
+          _sheetTitle(
+            context,
+            context.tr('播放列表', 'Queue'),
+            action: TextButton(
+              onPressed: state.queue.isEmpty
+                  ? null
+                  : () async {
+                      if (await _confirm(
+                        context,
+                        context.tr('清空播放列表？', 'Clear the queue?'),
+                      )) {
+                        await controller.command('clear_queue');
+                      }
+                    },
+              child: Text(context.tr('清空', 'Clear')),
+            ),
+          ),
+          if (state.current case final current?) ...[
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 14, bottom: 4),
+                child: Text(
+                  controller.status.value == 'playing'
+                      ? context.tr('正在播放', 'Now playing')
+                      : context.tr('当前曲目', 'Current track'),
                 ),
               ),
-              if (state.current case final current?) ...[
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.only(
-                      start: 14,
-                      bottom: 4,
-                    ),
-                    child: Text(
-                      controller.status.value == 'playing'
-                          ? context.tr('正在播放', 'Now playing')
-                          : context.tr('当前曲目', 'Current track'),
-                    ),
-                  ),
-                ),
-                TrackRow(
-                  current.track,
-                  current: true,
-                  onMore: () =>
-                      showTrackActions(context, controller, current.track),
-                ),
-              ],
-              if (state.queue.isEmpty)
-                Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Text(context.tr('播放列表为空。', 'The queue is empty.')),
-                )
-              else if (rows.isNotEmpty) ...[
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Padding(
-                    padding: EdgeInsetsDirectional.fromSTEB(14, 10, 0, 4),
-                    child: Text(context.tr('列表中的歌曲', 'Tracks in the queue')),
-                  ),
-                ),
-                Expanded(
-                  child: ReorderableListView.builder(
-                    buildDefaultDragHandles: false,
-                    itemCount: rows.length,
-                    onReorderItem: (from, to) => controller.command('move', {
-                      'id': rows[from].$2.id,
-                      'index': rows[to].$1,
-                    }),
-                    itemBuilder: (context, index) {
-                      final entry = rows[index].$2;
-                      return TrackRow(
-                        entry.track,
-                        key: ValueKey(entry.id),
-                            onTap: () =>
-                            controller.command('select', {'id': entry.id}),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            PopupMenuButton<String>(
-                              tooltip: context.tr('歌曲操作', 'Track actions'),
-                              onSelected: (action) => switch (action) {
-                                'remove' => controller.command('remove', {
+            ),
+            TrackRow(
+              current.track,
+              current: true,
+              onMore: () =>
+                  showTrackActions(context, controller, current.track),
+            ),
+          ],
+          if (state.queue.isEmpty)
+            Padding(
+              padding: EdgeInsets.all(20),
+              child: Text(context.tr('播放列表为空。', 'The queue is empty.')),
+            )
+          else if (rows.isNotEmpty) ...[
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(14, 10, 0, 4),
+                child: Text(context.tr('列表中的歌曲', 'Tracks in the queue')),
+              ),
+            ),
+            Expanded(
+              child: ReorderableListView.builder(
+                buildDefaultDragHandles: false,
+                itemCount: rows.length,
+                onReorderItem: (from, to) => controller.command('move', {
+                  'id': rows[from].$2.id,
+                  'index': rows[to].$1,
+                }),
+                itemBuilder: (_, index) {
+                  final entry = rows[index].$2;
+                  return TrackRow(
+                    entry.track,
+                    key: ValueKey(entry.id),
+                    onTap: () => controller.command('select', {'id': entry.id}),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        PopupMenuButton<String>(
+                          tooltip: context.tr('歌曲操作', 'Track actions'),
+                          onSelected: (action) async {
+                            switch (action) {
+                              case 'cache_audio':
+                                await _cacheAudioWithFeedback(
+                                  context,
+                                  controller,
+                                  entry.track,
+                                );
+                              case 'remove':
+                                await controller.command('remove', {
                                   'id': entry.id,
-                                }),
-                                'up' => controller.command('move', {
+                                });
+                              case 'up':
+                              case 'down':
+                                await controller.command('move', {
                                   'id': entry.id,
-                                  'index': rows[index - 1].$1,
-                                }),
-                                _ => controller.command('move', {
-                                  'id': entry.id,
-                                  'index': rows[index + 1].$1,
-                                }),
-                              },
-                              itemBuilder: (context) => [
+                                  'index':
+                                      rows[index + (action == 'up' ? -1 : 1)]
+                                          .$1,
+                                });
+                            }
+                          },
+                          itemBuilder: (context) {
+                            final cacheStatus = controller.audioCacheStatus(
+                              entry.track,
+                            );
+                            return [
+                              if (entry.track.canCacheAudio)
                                 PopupMenuItem(
-                                  value: 'up',
-                                  enabled: index > 0,
-                                  child: Text(context.tr('上移', 'Move up')),
+                                  value: 'cache_audio',
+                                  enabled:
+                                      cacheStatus == AudioCacheStatus.available,
+                                  child: Text(cacheStatus.label(context)),
                                 ),
-                                PopupMenuItem(
-                                  value: 'down',
-                                  enabled: index + 1 < rows.length,
-                                  child: Text(context.tr('下移', 'Move down')),
-                                ),
-                                PopupMenuItem(
-                                  value: 'remove',
-                                  child: Text(
-                                    context.tr('从播放列表移除', 'Remove from queue'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            ReorderableDragStartListener(
-                              index: index,
-                              child: const Padding(
-                                padding: EdgeInsets.all(9),
-                                child: Icon(Icons.drag_handle_rounded),
+                              PopupMenuItem(
+                                value: 'up',
+                                enabled: index > 0,
+                                child: Text(context.tr('上移', 'Move up')),
                               ),
-                            ),
-                          ],
+                              PopupMenuItem(
+                                value: 'down',
+                                enabled: index + 1 < rows.length,
+                                child: Text(context.tr('下移', 'Move down')),
+                              ),
+                              PopupMenuItem(
+                                value: 'remove',
+                                child: Text(
+                                  context.tr('从播放列表移除', 'Remove from queue'),
+                                ),
+                              ),
+                            ];
+                          },
                         ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ],
-          );
-        },
-      ),
-    );
+                        ReorderableDragStartListener(
+                          index: index,
+                          child: const Padding(
+                            padding: EdgeInsets.all(9),
+                            child: Icon(Icons.drag_handle_rounded),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      );
+    },
+  ),
+);
 
 Future<void> showDetail(
   BuildContext context,
@@ -497,6 +516,19 @@ Future<void> showTrackActions(
       child: ListView(
         children: [
           _sheetTitle(context, track.title),
+          if (track.canCacheAudio)
+            SignalBuilder(
+              builder: (context) {
+                final status = controller.audioCacheStatus(track);
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  leading: _IconTile(status.icon),
+                  title: Text(status.label(context)),
+                  enabled: status == AudioCacheStatus.available,
+                  onTap: () => Navigator.pop(context, 'cache_audio'),
+                );
+              },
+            ),
           for (final option in [
             (
               'play_next',
@@ -566,6 +598,8 @@ Future<void> showTrackActions(
     if (id != null) {
       await controller.command('playlist_add', {'id': id, 'track': track.json});
     }
+  } else if (action == 'cache_audio') {
+    await _cacheAudioWithFeedback(context, controller, track);
   } else if (action == 'history_remove') {
     await controller.command(action, {'bvid': track.bvid, 'cid': track.cid});
   } else {

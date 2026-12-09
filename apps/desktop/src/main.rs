@@ -32,7 +32,8 @@ use gpui_component::{
     slider::{SliderEvent, SliderState},
 };
 use model::{
-    Detail, LIKED_PLAYLIST_ID, PlayMode, SearchResult, ServiceError, Snapshot, Track, call,
+    AudioCacheList, AudioCacheResult, AudioCacheTarget, Detail, LIKED_PLAYLIST_ID, PlayMode,
+    SearchResult, ServiceError, Snapshot, Track, call,
 };
 use serde_json::{Value, json};
 use std::{
@@ -94,7 +95,8 @@ enum Reply {
     Lan(u64, Result<lan_sync::LanStatus, ServiceError>),
     Remote(u64, Result<remote_library::ResultData, ServiceError>),
     Lookup(u64, Lookup, Result<LookupResult, ServiceError>),
-    AudioCached(String, Result<Value, ServiceError>),
+    AudioCacheLoaded(AudioCacheList),
+    AudioCached(AudioCacheTarget, Result<AudioCacheResult, ServiceError>),
     Files(Result<Vec<Track>, String>),
     LyricsLoaded(u64, Result<Option<lyrics::Lyrics>, String>),
     LyricsImported(lyrics::TrackKey, Result<lyrics::Lyrics, String>),
@@ -166,8 +168,8 @@ struct Player {
     search_request: u64,
     search_loading: bool,
     search_error: Option<String>,
-    caching_audio: HashSet<String>,
-    cached_audio: HashSet<String>,
+    caching_audio: HashSet<AudioCacheTarget>,
+    cached_audio: HashSet<AudioCacheTarget>,
     play_state: Playback,
     current_loaded: bool,
     recorded_play: bool,
@@ -223,6 +225,15 @@ impl Player {
                 .default_value(72.)
         });
         let (tx, rx) = mpsc::channel();
+        {
+            let engine = engine.clone();
+            let tx = tx.clone();
+            thread::spawn(move || {
+                if let Ok(list) = call(&engine, json!({"op":"audio_cache_list"})) {
+                    let _ = tx.send(Reply::AudioCacheLoaded(list));
+                }
+            });
+        }
         let mut player = Self {
             engine,
             login: login::Login::default(),
@@ -732,18 +743,35 @@ impl Player {
         }
     }
 
-    fn cache_audio(&mut self, bvid: String, cx: &mut Context<Self>) {
-        if self.cached_audio.contains(&bvid) || !self.caching_audio.insert(bvid.clone()) {
+    fn cache_audio(&mut self, target: AudioCacheTarget, cx: &mut Context<Self>) {
+        if self.cached_audio.contains(&target) || !self.caching_audio.insert(target.clone()) {
             return;
         }
         self.error = None;
         let engine = self.engine.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let result = call(&engine, json!({"op":"cache_audio","bvid":bvid}));
-            let _ = tx.send(Reply::AudioCached(bvid, result));
+            let mut request = json!({"op":"cache_audio","bvid":target.bvid});
+            if let Some(cid) = target.cid {
+                request["cid"] = json!(cid);
+            }
+            let result = call(&engine, request);
+            let _ = tx.send(Reply::AudioCached(target, result));
         });
         cx.notify();
+    }
+
+    fn remember_cached_audio(&mut self, bvid: String, cid: i64, first_segment: bool) {
+        if first_segment {
+            self.cached_audio.insert(AudioCacheTarget {
+                bvid: bvid.clone(),
+                cid: None,
+            });
+        }
+        self.cached_audio.insert(AudioCacheTarget {
+            bvid,
+            cid: Some(cid),
+        });
     }
 
     fn start_lookup(&mut self, lookup: Lookup, cx: &mut Context<Self>) {
@@ -1042,11 +1070,21 @@ impl Player {
                     self.play_tracks(tracks, window, cx);
                 }
                 Reply::Files(Err(error)) => self.fail(error, false, cx),
-                Reply::AudioCached(bvid, result) => {
-                    self.caching_audio.remove(&bvid);
+                Reply::AudioCacheLoaded(list) => {
+                    for entry in list.entries {
+                        self.remember_cached_audio(
+                            entry.track.bvid,
+                            entry.track.cid,
+                            entry.first_segment,
+                        );
+                    }
+                    cx.notify();
+                }
+                Reply::AudioCached(target, result) => {
+                    self.caching_audio.remove(&target);
                     match result {
-                        Ok(_) => {
-                            self.cached_audio.insert(bvid);
+                        Ok(audio) => {
+                            self.remember_cached_audio(audio.bvid, audio.cid, audio.first_segment);
                         }
                         Err(error) => self.fail(error.message, false, cx),
                     }

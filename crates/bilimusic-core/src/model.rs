@@ -73,6 +73,12 @@ pub(crate) struct Video {
     pub duration_ms: i64,
 }
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct CacheTrack {
+    pub bvid: String,
+    pub cid: i64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct QueueEntry {
     pub id: i64,
@@ -263,11 +269,12 @@ pub(crate) enum Request {
     },
     CacheAudio {
         bvid: String,
+        cid: Option<i64>,
     },
     AudioCacheList,
     ClearAudioCache {
-        #[serde(default)]
         bvids: Option<Vec<String>>,
+        tracks: Option<Vec<CacheTrack>>,
     },
     PlayNow {
         track: Track,

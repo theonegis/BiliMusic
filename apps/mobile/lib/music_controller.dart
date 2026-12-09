@@ -7,6 +7,9 @@ import 'ui_language.dart';
 part 'lan_sync_controller.dart';
 
 typedef Json = Map<String, Object?>;
+typedef TrackId = ({String bvid, int cid});
+
+enum AudioCacheStatus { available, caching, cached }
 
 Json object(Object? value) =>
     value is Map ? Map<String, Object?>.from(value) : const {};
@@ -32,9 +35,10 @@ class Track {
   final String cover;
   final int duration;
 
-  bool sameAs(Track track) => bvid == track.bvid && cid == track.cid;
-  bool get hasVideo =>
-      json['local_path'] == null && bvid.startsWith('BV') && cid > 0;
+  TrackId get id => (bvid: bvid, cid: cid);
+  bool sameAs(Track track) => id == track.id;
+  bool get canCacheAudio => json['local_path'] == null && bvid.startsWith('BV');
+  bool get hasVideo => canCacheAudio && cid > 0;
   bool get cached => json['cached'] == true;
 }
 
@@ -50,10 +54,12 @@ class QueueEntry {
 class CachedSong {
   CachedSong(Json json)
     : track = Track.fromJson(object(json['track'])),
-      size = json['size'] as int? ?? 0;
+      size = json['size'] as int? ?? 0,
+      firstSegment = json['first_segment'] == true;
 
   final Track track;
   final int size;
+  final bool firstSegment;
 }
 
 class Playlist {
@@ -150,10 +156,11 @@ class MusicController {
   final query = signal('');
   final searching = signal(false);
   final hasMore = signal(false);
-  final cachingAudio = signal<Set<String>>({});
-  final cachedAudio = signal<Set<String>>({});
+  final _audioCacheJobs = signal<Map<TrackId, Future<void>>>({});
+  final _audioCache = signal((tracks: <TrackId>{}, loaded: false));
 
   StreamSubscription<Json>? _subscription;
+  Future<void>? _cacheIndex;
   int _searchId = 0;
   int _page = 1;
   int _sequence = -1;
@@ -162,6 +169,7 @@ class MusicController {
   Future<void> initialize() async {
     _subscription ??= _gateway.playback.listen(_onPlayback);
     unawaited(lan.initialize());
+    _cacheIndex ??= _loadCacheIndex();
     loading.value = true;
     error.value = null;
     try {
@@ -240,50 +248,109 @@ class MusicController {
   Future<TrackDetail> detail(String input) async =>
       TrackDetail(await _gateway.call({'op': 'detail', 'input': input}));
 
+  bool _isAudioCached(Track track) {
+    final cache = _audioCache.value;
+    return cache.tracks.contains(track.id) || (!cache.loaded && track.cached);
+  }
+
+  AudioCacheStatus audioCacheStatus(Track track) {
+    if (_isAudioCached(track)) return AudioCacheStatus.cached;
+    return _audioCacheJobs.value.containsKey(track.id)
+        ? AudioCacheStatus.caching
+        : AudioCacheStatus.available;
+  }
+
   Future<void> cacheAudio(Track track) async {
-    final bvid = track.bvid;
-    if (track.cached ||
-        cachedAudio.value.contains(bvid) ||
-        cachingAudio.value.contains(bvid)) {
+    if (_disposed ||
+        !track.canCacheAudio ||
+        audioCacheStatus(track) != AudioCacheStatus.available) {
       return;
     }
-    cachingAudio.value = {...cachingAudio.value, bvid};
-    resultError.value = null;
+    final jobs = _audioCacheJobs.value;
+    // A search result without a CID can resolve to a segment being cached.
+    final previous = jobs.entries
+        .where((job) => job.key.bvid == track.bvid)
+        .lastOrNull
+        ?.value;
+    final job = _downloadAudio(track, previous);
+    _audioCacheJobs.value = {...jobs, track.id: job};
     try {
-      await _gateway.call({'op': 'cache_audio', 'bvid': bvid});
-      if (!_disposed) cachedAudio.value = {...cachedAudio.value, bvid};
-    } catch (failure) {
-      if (!_disposed) resultError.value = failure.toString();
+      await job;
     } finally {
       if (!_disposed) {
-        cachingAudio.value = {...cachingAudio.value}..remove(bvid);
+        _audioCacheJobs.value = {..._audioCacheJobs.value}..remove(track.id);
       }
+    }
+  }
+
+  Future<void> _downloadAudio(Track track, Future<void>? previous) async {
+    await (_cacheIndex ??= _loadCacheIndex());
+    if (previous != null) {
+      try {
+        await previous;
+      } catch (_) {
+        // Each request reports its own error, so later requests can still run.
+      }
+    }
+    if (_disposed || _isAudioCached(track)) return;
+    final data = await _gateway.call({
+      'op': 'cache_audio',
+      'bvid': track.bvid,
+      if (track.cid > 0) 'cid': track.cid,
+    });
+    if (_disposed) return;
+    final cid = data['cid'] as int?;
+    if (data['cached'] != true || cid == null || cid <= 0) {
+      throw const MusicServiceException('缓存响应无效');
+    }
+    final cache = _audioCache.value;
+    _audioCache.value = (
+      tracks: {
+        ...cache.tracks,
+        (bvid: track.bvid, cid: cid),
+        if (data['first_segment'] == true || track.cid == 0)
+          (bvid: track.bvid, cid: 0),
+      },
+      loaded: cache.loaded,
+    );
+  }
+
+  Future<void> _loadCacheIndex() async {
+    try {
+      await listAudioCache();
+    } catch (_) {
+      // Search can still use cache hints when the local index is unavailable.
     }
   }
 
   Future<List<CachedSong>> listAudioCache() async {
     final data = await _gateway.call({'op': 'audio_cache_list'});
-    return records(data['entries'], CachedSong.new);
+    return _applyCacheEntries(data);
   }
 
-  Future<List<CachedSong>> clearAudioCache(Set<String>? bvids) async {
+  Future<List<CachedSong>> clearAudioCache(Set<TrackId>? tracks) async {
     final data = await _gateway.call({
       'op': 'clear_audio_cache',
-      if (bvids != null) 'bvids': bvids.toList(),
+      if (tracks != null)
+        'tracks': [
+          for (final track in tracks) {'bvid': track.bvid, 'cid': track.cid},
+        ],
     });
+    return _applyCacheEntries(data);
+  }
+
+  List<CachedSong> _applyCacheEntries(Json data) {
     final entries = records(data['entries'], CachedSong.new);
     if (!_disposed) {
-      final remaining = entries.map((song) => song.track.bvid).toSet();
-      batch(() {
-        cachedAudio.value = remaining;
-        results.value = [
-          for (final track in results.value)
-            Track.fromJson({
-              ...track.json,
-              'cached': remaining.contains(track.bvid),
-            }),
-        ];
-      });
+      _audioCache.value = (
+        tracks: {
+          for (final song in entries) ...{
+            song.track.id,
+            if (song.firstSegment) (bvid: song.track.bvid, cid: 0),
+          },
+        },
+        loaded: true,
+      );
     }
     return entries;
   }
@@ -349,8 +416,8 @@ class MusicController {
       query,
       searching,
       hasMore,
-      cachingAudio,
-      cachedAudio,
+      _audioCacheJobs,
+      _audioCache,
     ]) {
       state.dispose();
     }

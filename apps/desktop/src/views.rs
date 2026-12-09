@@ -4,18 +4,19 @@ use crate::remote_library::{FolderNotice, Source};
 use crate::ui_text::{message, tr_format};
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, BoxShadow, ClickEvent, Corner, Div, ElementId,
-    EntityInputHandler, FontWeight, Hsla, ImageSource, ObjectFit, Pixels, Resource, SharedString,
-    StyledImage, canvas, div, fill, img, linear_color_stop, linear_gradient, point, relative, rgb,
-    uniform_list,
+    EntityInputHandler, FontWeight, Hsla, ImageSource, MouseButton, ObjectFit, Pixels, Resource,
+    SharedString, StyledImage, canvas, div, fill, img, linear_color_stop, linear_gradient, point,
+    relative, rgb, uniform_list,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     input::Input,
-    menu::{DropdownMenu, PopupMenuItem},
+    menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     select::Select,
     slider::Slider,
 };
+use std::{cell::Cell, rc::Rc};
 
 const CARD_GUTTER: Pixels = px(17.);
 const SECTION_GAP: Pixels = px(16.);
@@ -1356,19 +1357,12 @@ impl Player {
         let language = self.snapshot.ui_language;
         let input = video.bvid.clone();
         let play_input = input.clone();
-        let cache_input = input.clone();
-        let caching = self.caching_audio.contains(&input);
-        let cached = video.cached || self.cached_audio.contains(&input);
-        let (cache_icon, cache_label) = if cached {
-            ("icons/check.svg", tr(language, "已缓存", "Cached"))
-        } else if caching {
-            (
-                "icons/loader-circle.svg",
-                tr(language, "正在缓存", "Caching"),
-            )
-        } else {
-            ("bili/download.svg", tr(language, "缓存歌曲", "Cache Track"))
+        let cache_target = AudioCacheTarget {
+            bvid: input.clone(),
+            cid: None,
         };
+        let (cache_icon, cache_label, cache_disabled) =
+            self.cache_audio_control(&cache_target, video.cached);
         row()
             .h(px(56.))
             .gap(px(11.))
@@ -1412,12 +1406,10 @@ impl Player {
             .child(
                 control(("cache-video", index), cache_icon, cache_label)
                     .flex_shrink_0()
-                    .disabled(caching || cached)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.cache_audio(cache_input.clone(), cx)
-                        }),
-                    ),
+                    .disabled(cache_disabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.cache_audio(cache_target.clone(), cx)
+                    })),
             )
             .into_any_element()
     }
@@ -2359,8 +2351,9 @@ impl Player {
         let favorite = self.snapshot.is_favorite(&track);
         let queued = self.snapshot.has_queued(&track);
         let menu_action = menu_dispatcher(cx);
+        let player = cx.entity().downgrade();
         control(SharedString::from(format!("{scope}-{index}-more")), "bili/more.svg", tr(language, "曲目操作", "Track Actions"))
-            .dropdown_menu_with_anchor(Corner::TopRight, move |menu, _, _| {
+            .dropdown_menu_with_anchor(Corner::TopRight, move |menu, _, cx| {
                 let command = |title, request| menu_item(title, request, menu_action.clone());
                 let mut menu = menu
                     .item(command(tr(language, "下一首播放", "Play Next"), json!({"op":"play_next","track":track})))
@@ -2392,7 +2385,9 @@ impl Player {
                     }
                 }
                 if track.local_path.is_none() {
-                    menu = menu.separator().link(tr(language, "在 B 站打开", "Open on Bilibili"), format!("https://www.bilibili.com/video/{}/", track.bvid));
+                    menu = menu.separator()
+                        .when_some(cache_track_menu_item(&track, &player, cx), PopupMenu::item)
+                        .link(tr(language, "在 B 站打开", "Open on Bilibili"), format!("https://www.bilibili.com/video/{}/", track.bvid));
                 }
                 menu
             }).into_any_element()
@@ -2531,11 +2526,52 @@ impl Player {
         let track = entry.track.clone();
         let queued = self.snapshot.has_queued(&track);
         let dispatch = menu_dispatcher(cx);
-        row()
+        let player = cx.entity().downgrade();
+        let build_menu = move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+            let mut menu =
+                menu.when_some(cache_track_menu_item(&track, &player, cx), PopupMenu::item);
+            let Some(index) = index else {
+                return menu.item(
+                    menu_item(
+                        if queued {
+                            tr(language, "已在播放列表", "Already in Queue")
+                        } else {
+                            tr(language, "加入播放列表", "Add to Queue")
+                        },
+                        json!({"op":"append","track":track}),
+                        dispatch.clone(),
+                    )
+                    .disabled(queued),
+                );
+            };
+            if index > 0 {
+                menu = menu.item(menu_item(
+                    tr(language, "上移", "Move Up"),
+                    json!({"op":"move","id":id,"index":index-1}),
+                    dispatch.clone(),
+                ));
+            }
+            if index + 1 < len {
+                menu = menu.item(menu_item(
+                    tr(language, "下移", "Move Down"),
+                    json!({"op":"move","id":id,"index":index+1}),
+                    dispatch.clone(),
+                ));
+            }
+            menu.item(menu_item(
+                tr(language, "从播放列表移除", "Remove from Queue"),
+                json!({"op":"remove","id":id}),
+                dispatch.clone(),
+            ))
+        };
+        let right_hit = Rc::new(Cell::new(false));
+        let row_hit = right_hit.clone();
+        let track_row = row()
             .h(px(55.))
             .gap(px(8.))
             .px(px(7.))
             .rounded(px(10.))
+            .on_mouse_down(MouseButton::Right, move |_, _, _| row_hit.set(true))
             .when(current, |row| {
                 row.bg(color.tint).border_1().border_color(color.divider())
             })
@@ -2576,46 +2612,42 @@ impl Player {
                     "bili/more.svg",
                     tr(language, "歌曲操作", "Track Actions"),
                 )
-                .dropdown_menu_with_anchor(
-                    Corner::TopRight,
-                    move |mut menu, _, _| {
-                        let Some(index) = index else {
-                            return menu.item(
-                                menu_item(
-                                    if queued {
-                                        tr(language, "已在播放列表", "Already in Queue")
-                                    } else {
-                                        tr(language, "加入播放列表", "Add to Queue")
-                                    },
-                                    json!({"op":"append","track":track}),
-                                    dispatch.clone(),
-                                )
-                                .disabled(queued),
-                            );
-                        };
-                        if index > 0 {
-                            menu = menu.item(menu_item(
-                                tr(language, "上移", "Move Up"),
-                                json!({"op":"move","id":id,"index":index-1}),
-                                dispatch.clone(),
-                            ));
-                        }
-                        if index + 1 < len {
-                            menu = menu.item(menu_item(
-                                tr(language, "下移", "Move Down"),
-                                json!({"op":"move","id":id,"index":index+1}),
-                                dispatch.clone(),
-                            ));
-                        }
-                        menu.item(menu_item(
-                            tr(language, "从播放列表移除", "Remove from Queue"),
-                            json!({"op":"remove","id":id}),
-                            dispatch.clone(),
-                        ))
-                    },
-                ),
-            )
+                .dropdown_menu_with_anchor(Corner::TopRight, build_menu.clone()),
+            );
+        div()
+            .id(("queue-track", id as usize))
+            .child(track_row.context_menu(move |menu, window, cx| {
+                // The deferred context-menu builder uses the row's clipped hit test.
+                if right_hit.take() {
+                    build_menu(menu, window, cx)
+                } else {
+                    menu
+                }
+            }))
             .into_any_element()
+    }
+
+    fn cache_audio_control(
+        &self,
+        target: &AudioCacheTarget,
+        already_cached: bool,
+    ) -> (&'static str, &'static str, bool) {
+        let language = self.snapshot.ui_language;
+        if already_cached || self.cached_audio.contains(target) {
+            ("icons/check.svg", tr(language, "已缓存", "Cached"), true)
+        } else if self.caching_audio.contains(target) {
+            (
+                "icons/loader-circle.svg",
+                tr(language, "正在缓存", "Caching"),
+                true,
+            )
+        } else {
+            (
+                "bili/download.svg",
+                tr(language, "缓存歌曲", "Cache Track"),
+                false,
+            )
+        }
     }
 
     fn dock(
@@ -3229,6 +3261,33 @@ fn menu_dispatcher(
             }
         });
     }
+}
+
+fn cache_track_menu_item(
+    track: &Track,
+    player: &WeakEntity<Player>,
+    cx: &App,
+) -> Option<PopupMenuItem> {
+    if track.local_path.is_some() {
+        return None;
+    }
+    let target = AudioCacheTarget {
+        bvid: track.bvid.clone(),
+        cid: Some(track.cid),
+    };
+    let (icon, label, disabled) = player
+        .upgrade()?
+        .read(cx)
+        .cache_audio_control(&target, false);
+    let player = player.clone();
+    Some(
+        PopupMenuItem::new(label)
+            .icon(ico(icon))
+            .disabled(disabled)
+            .on_click(move |_, _, cx| {
+                let _ = player.update(cx, |this, cx| this.cache_audio(target.clone(), cx));
+            }),
+    )
 }
 
 fn menu_item(

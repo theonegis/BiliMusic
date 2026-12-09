@@ -57,12 +57,26 @@ class FakeGateway implements MobileGateway {
         'entries': [...cacheEntries],
       };
     }
+    if (request['op'] == 'cache_audio') {
+      return {
+        'bvid': request['bvid'],
+        'cid': request['cid'] ?? coast['cid'],
+        'cached': true,
+        'first_segment': (request['cid'] ?? coast['cid']) == coast['cid'],
+      };
+    }
     if (request['op'] == 'clear_audio_cache') {
       final bvids = request['bvids'] as List<Object?>?;
-      cacheEntries.removeWhere(
-        (song) =>
-            bvids == null || bvids.contains(object(song['track'])['bvid']),
-      );
+      final tracks = request['tracks'] as List<Json>?;
+      cacheEntries.removeWhere((song) {
+        final track = object(song['track']);
+        if (tracks != null) {
+          return tracks.any(
+            (id) => id['bvid'] == track['bvid'] && id['cid'] == track['cid'],
+          );
+        }
+        return bvids == null || bvids.contains(track['bvid']);
+      });
       return {
         'entries': [...cacheEntries],
       };
@@ -148,6 +162,51 @@ void main() {
     expect(updated.brightness, Brightness.dark);
     expect(updated.colorScheme.primary, isNot(initial.colorScheme.primary));
     expect(gateway.snapshot['theme_accent'], 'violet');
+  });
+
+  testWidgets('queue caches the selected segment without moving playback', (
+    tester,
+  ) async {
+    final second = {...coast, 'cid': 4, 'title': '第二段'};
+    final gateway = FakeGateway(
+      snapshot: {
+        'queue': [
+          {'id': 7, 'track': coast},
+          {'id': 8, 'track': second},
+        ],
+        'current_id': 7,
+      },
+    );
+    gateway.cacheEntries.add({
+      'track': coast,
+      'size': 1048576,
+      'first_segment': true,
+    });
+    final controller = MusicController(gateway);
+    await tester.pumpWidget(BiliMusicApp(controller: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('播放列表'));
+    await tester.pumpAndSettle();
+
+    final menu = find.descendant(
+      of: find.widgetWithText(TrackRow, '第二段'),
+      matching: find.byTooltip('歌曲操作'),
+    );
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('缓存歌曲'));
+    await tester.pumpAndSettle();
+
+    expect(gateway.requests.last, {
+      'op': 'cache_audio',
+      'bvid': coast['bvid'],
+      'cid': 4,
+    });
+    expect(controller.snapshot.value.queue.map((item) => item.id), [7, 8]);
+    expect(controller.snapshot.value.currentId, 7);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('已缓存'), findsOneWidget);
   });
 
   testWidgets(
@@ -611,8 +670,8 @@ void main() {
       final search = controller.search('海岸线');
       gateway.pendingSearch['海岸线']!.complete({
         'videos': [
-          coast,
-          {...coast, 'bvid': 'BV1GJ411x7h7', 'title': '另一首歌'},
+          {...coast, 'cid': 0},
+          {...coast, 'cid': 0, 'bvid': 'BV1GJ411x7h7', 'title': '另一首歌'},
         ],
       });
       await search;
@@ -635,10 +694,11 @@ void main() {
     (tester) async {
       final gateway = FakeGateway();
       gateway.cacheEntries.addAll([
-        {'track': coast, 'size': 1048576},
+        {'track': coast, 'size': 1048576, 'first_segment': true},
         {
-          'track': {...coast, 'bvid': 'BV1GJ411x7h7', 'title': '另一首缓存'},
+          'track': {...coast, 'cid': 4, 'title': '另一段缓存'},
           'size': 1048576,
+          'first_segment': false,
         },
       ]);
       await tester.pumpWidget(
@@ -664,10 +724,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(gateway.requests.last, {
         'op': 'clear_audio_cache',
-        'bvids': [coast['bvid']],
+        'tracks': [
+          {'bvid': coast['bvid'], 'cid': 3},
+        ],
       });
       expect(find.text('海岸线'), findsNothing);
-      expect(find.text('另一首缓存'), findsOneWidget);
+      expect(find.text('另一段缓存'), findsOneWidget);
 
       await tester.tap(find.text('清空全部'));
       await tester.pumpAndSettle();

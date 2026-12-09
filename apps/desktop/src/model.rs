@@ -150,6 +150,30 @@ pub(crate) struct Detail {
     pub selected_index: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct AudioCacheTarget {
+    pub bvid: String,
+    pub cid: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AudioCacheList {
+    pub entries: Vec<AudioCacheEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AudioCacheEntry {
+    pub track: Track,
+    pub first_segment: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AudioCacheResult {
+    pub bvid: String,
+    pub cid: i64,
+    pub first_segment: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct Stream {
     pub url: String,

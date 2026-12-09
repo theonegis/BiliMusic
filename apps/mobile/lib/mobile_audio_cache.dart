@@ -1,5 +1,42 @@
 part of 'mobile_pages.dart';
 
+extension on AudioCacheStatus {
+  String label(BuildContext context) => switch (this) {
+    AudioCacheStatus.available => context.tr('缓存歌曲', 'Cache track'),
+    AudioCacheStatus.caching => context.tr('正在缓存', 'Caching'),
+    AudioCacheStatus.cached => context.tr('已缓存', 'Cached'),
+  };
+
+  IconData get icon => this == AudioCacheStatus.cached
+      ? Icons.check_rounded
+      : Icons.download_rounded;
+}
+
+Future<void> _cacheAudioWithFeedback(
+  BuildContext context,
+  MusicController controller,
+  Track track,
+) async {
+  try {
+    await controller.cacheAudio(track);
+  } catch (failure) {
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('缓存失败', 'Could not cache track')),
+        content: Text(failure.toString()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr('确定', 'OK')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class AudioCachePage extends StatefulWidget {
   const AudioCachePage(this.controller, {super.key});
 
@@ -11,7 +48,7 @@ class AudioCachePage extends StatefulWidget {
 
 class _AudioCachePageState extends State<AudioCachePage> {
   List<CachedSong> _entries = const [];
-  final Set<String> _selected = {};
+  final Set<TrackId> _selected = {};
   bool _busy = true;
   String? _error;
 
@@ -29,7 +66,7 @@ class _AudioCachePageState extends State<AudioCachePage> {
     try {
       final entries = await operation();
       if (!mounted) return;
-      final remaining = entries.map((entry) => entry.track.bvid).toSet();
+      final remaining = entries.map((entry) => entry.track.id).toSet();
       setState(() {
         _entries = entries;
         _selected.retainAll(remaining);
@@ -102,8 +139,9 @@ class _AudioCachePageState extends State<AudioCachePage> {
                     );
                   }
                   final song = _entries[index - 1];
-                  final id = song.track.bvid;
+                  final id = song.track.id;
                   return CheckboxListTile(
+                    key: ValueKey(id),
                     controlAffinity: ListTileControlAffinity.leading,
                     value: _selected.contains(id),
                     title: Text(

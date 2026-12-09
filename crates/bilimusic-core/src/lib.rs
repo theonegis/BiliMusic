@@ -231,10 +231,12 @@ impl Engine {
                 }
                 self.inner.provider.stream(&track, skip)
             }
-            Request::CacheAudio { bvid } => self.cache_audio(&bvid),
+            Request::CacheAudio { bvid, cid } => self.cache_audio(&bvid, cid),
             Request::AudioCacheList => self.inner.audio_cache.list(),
-            Request::ClearAudioCache { bvids } => {
-                self.inner.audio_cache.clear(bvids.as_deref())?;
+            Request::ClearAudioCache { bvids, tracks } => {
+                self.inner
+                    .audio_cache
+                    .clear(bvids.as_deref(), tracks.as_deref())?;
                 self.inner.audio_cache.list()
             }
             Request::VideoStream { track } => self.inner.provider.video_stream(&track),
@@ -273,21 +275,27 @@ impl Engine {
         Ok(result)
     }
 
-    fn cache_audio(&self, bvid: &str) -> Result<Value, CoreError> {
-        if !model::is_bvid(bvid) {
+    fn cache_audio(&self, bvid: &str, cid: Option<i64>) -> Result<Value, CoreError> {
+        if !model::is_bvid(bvid) || cid.is_some_and(|cid| cid <= 0) {
             return Err(CoreError::Invalid("这首歌没有可用的 B 站视频编号"));
         }
         let cache = &self.inner.audio_cache;
-        cache.ensure(bvid, || {
+        let (cid, first_segment) = cache.ensure(bvid, cid, || {
             let detail = self.inner.provider.detail(bvid)?;
-            let track: Track = serde_json::from_value(detail["tracks"][0].clone())?;
-            if track.bvid != bvid || track.local_path.is_some() {
-                return Err(CoreError::Source("没有找到可缓存的音频"));
-            }
+            let tracks: Vec<Track> = serde_json::from_value(detail["tracks"].clone())?;
+            let (index, track) = tracks
+                .into_iter()
+                .enumerate()
+                .find(|(_, track)| {
+                    track.bvid == bvid
+                        && track.local_path.is_none()
+                        && cid.is_none_or(|cid| track.cid == cid)
+                })
+                .ok_or(CoreError::Source("没有找到可缓存的音频"))?;
             let stream = self.inner.provider.stream(&track, 0)?;
-            Ok((track, stream))
+            Ok((track, stream, index == 0))
         })?;
-        Ok(json!({"bvid": bvid, "cached": true}))
+        Ok(json!({"bvid": bvid, "cid": cid, "cached": true, "first_segment": first_segment}))
     }
 
     fn remote_read(

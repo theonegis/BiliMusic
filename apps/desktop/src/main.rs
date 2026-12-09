@@ -1,0 +1,1064 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
+mod account_store;
+mod assets;
+mod audio;
+mod chrome;
+mod login;
+mod login_qr;
+mod lyrics;
+mod mini;
+mod model;
+mod remote_library;
+mod views;
+
+use bilimusic_core::Engine;
+use gpui::{
+    App, Application, Context, Entity, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
+    PromptLevel, Render, ScrollHandle, Subscription, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowOptions, actions, prelude::*, px, size,
+};
+use gpui_component::{
+    Root, Theme, ThemeMode,
+    input::{InputEvent, InputState},
+    slider::{SliderEvent, SliderState},
+};
+use model::{Detail, PlayMode, SearchResult, ServiceError, Snapshot, Track, call};
+use serde_json::{Value, json};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+actions!(
+    bilimusic,
+    [
+        Quit,
+        OpenFile,
+        FocusSearch,
+        ToggleMini,
+        RestoreMain,
+        PinMini,
+        ImportLyrics,
+        ToggleMiniPlayback
+    ]
+);
+
+struct ActivePlayer(WeakEntity<Player>);
+impl Global for ActivePlayer {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Discover,
+    Search,
+    Library,
+    Settings,
+}
+
+#[derive(Clone, Debug)]
+enum Lookup {
+    Search { term: String, page: usize },
+    Detail { input: String, play: bool },
+}
+
+enum LookupResult {
+    Search(SearchResult),
+    Detail(Detail),
+}
+
+enum Startup {
+    File(PathBuf),
+    Bilibili(String),
+}
+
+enum Reply {
+    Auth(login::Reply),
+    Remote(u64, Result<remote_library::ResultData, ServiceError>),
+    Lookup(u64, Lookup, Result<LookupResult, ServiceError>),
+    Files(Result<Vec<Track>, String>),
+    LyricsLoaded(u64, Result<Option<lyrics::Lyrics>, String>),
+    LyricsImported(lyrics::TrackKey, Result<lyrics::Lyrics, String>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Playback {
+    Paused,
+    Loading,
+    Playing,
+    Failed,
+}
+
+#[derive(Clone, Copy)]
+enum LibraryInput {
+    Create,
+    Rename(i64),
+}
+
+#[derive(Default)]
+enum LyricStatus {
+    #[default]
+    Missing,
+    Loading,
+    Ready(lyrics::Lyrics),
+    Failed(String),
+}
+
+struct Player {
+    engine: Engine,
+    login: login::Login,
+    remote: remote_library::RemoteLibrary,
+    mini: mini::Mini,
+    lyrics: LyricStatus,
+    lyric_dir: PathBuf,
+    lyric_key: Option<lyrics::TrackKey>,
+    lyric_request: u64,
+    lyric_importing: bool,
+    window_poll: Option<gpui::Task<()>>,
+    audio: audio::Audio,
+    snapshot: Snapshot,
+    search_input: Entity<InputState>,
+    name_input: Entity<InputState>,
+    seek_slider: Entity<SliderState>,
+    volume_slider: Entity<SliderState>,
+    page: Page,
+    discover_scroll: ScrollHandle,
+    library_scroll: ScrollHandle,
+    settings_scroll: ScrollHandle,
+    queue_open: bool,
+    narrow_queue_open: bool,
+    selected_list: Option<i64>,
+    name_editor: Option<LibraryInput>,
+    lookup: Option<Lookup>,
+    results: Option<SearchResult>,
+    detail: Option<Detail>,
+    result_scroll: ScrollHandle,
+    detail_scroll: ScrollHandle,
+    query: String,
+    search_page: usize,
+    search_request: u64,
+    search_loading: bool,
+    search_error: Option<String>,
+    play_state: Playback,
+    current_loaded: bool,
+    recorded_play: bool,
+    wants_play: bool,
+    position: i64,
+    duration: i64,
+    quality: String,
+    last_flush: Instant,
+    last_saved_position: i64,
+    error: Option<String>,
+    error_is_playback: bool,
+    tx: mpsc::Sender<Reply>,
+    rx: mpsc::Receiver<Reply>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Player {
+    fn new(
+        engine: Engine,
+        data: &std::path::Path,
+        initial: Option<Startup>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (snapshot, error) = match call::<Snapshot>(&engine, json!({"op":"snapshot"})) {
+            Ok(snapshot) => (snapshot, None),
+            Err(error) => (Snapshot::default(), Some(error.message)),
+        };
+        let position = snapshot.position_ms;
+        let duration = snapshot
+            .current()
+            .map_or(0, |entry| entry.track.duration_ms);
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索音乐或粘贴链接"));
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("歌单名称"));
+        let audio = audio::Audio::new(engine.clone());
+        let seek_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(100.)
+                .step(0.1)
+                .default_value(ratio(position, duration))
+        });
+        let volume_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(100.)
+                .step(1.)
+                .default_value(72.)
+        });
+        let (tx, rx) = mpsc::channel();
+        let mut player = Self {
+            engine,
+            login: login::Login::default(),
+            remote: remote_library::RemoteLibrary::default(),
+            mini: mini::Mini::default(),
+            lyrics: LyricStatus::default(),
+            lyric_dir: data.join("lyrics"),
+            lyric_key: None,
+            lyric_request: 0,
+            lyric_importing: false,
+            window_poll: None,
+            audio,
+            snapshot,
+            search_input,
+            name_input,
+            seek_slider,
+            volume_slider,
+            page: Page::Discover,
+            discover_scroll: ScrollHandle::new(),
+            library_scroll: ScrollHandle::new(),
+            settings_scroll: ScrollHandle::new(),
+            queue_open: true,
+            narrow_queue_open: false,
+            selected_list: None,
+            name_editor: None,
+            lookup: None,
+            results: None,
+            detail: None,
+            result_scroll: ScrollHandle::new(),
+            detail_scroll: ScrollHandle::new(),
+            query: String::new(),
+            search_page: 1,
+            search_request: 0,
+            search_loading: false,
+            search_error: None,
+            play_state: Playback::Paused,
+            current_loaded: false,
+            recorded_play: false,
+            wants_play: false,
+            position,
+            duration,
+            quality: String::new(),
+            last_flush: Instant::now(),
+            last_saved_position: position,
+            error,
+            error_is_playback: false,
+            tx,
+            rx,
+            _subscriptions: Vec::new(),
+        };
+        match initial {
+            Some(Startup::File(path)) => player.load_files(vec![path]),
+            Some(Startup::Bilibili(input)) => {
+                player.start_lookup(Lookup::Detail { input, play: true }, cx)
+            }
+            None => {}
+        }
+        player
+    }
+
+    fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        sync_theme(&self.snapshot.theme, window, cx);
+        if !self.mini.active() {
+            chrome::configure(window);
+        }
+        if self.window_poll.is_some() && !self.mini.active() {
+            let search = self.search_input.read(cx).value();
+            let name = self.name_input.read(cx).value();
+            // The component attaches focus, IME and context-menu observers to
+            // its original window. Rebind the inputs while keeping their drafts.
+            self.search_input = cx.new(|cx| {
+                let mut input = InputState::new(window, cx).placeholder("搜索音乐或粘贴链接");
+                input.set_value(search, window, cx);
+                input
+            });
+            self.name_input = cx.new(|cx| {
+                let mut input = InputState::new(window, cx).placeholder("歌单名称");
+                input.set_value(name, window, cx);
+                input
+            });
+        }
+        self.mini.focus = self.mini.active().then(|| {
+            let focus = cx.focus_handle();
+            focus.focus(window);
+            focus
+        });
+        self._subscriptions = vec![
+            cx.observe_window_appearance(window, |player, window, cx| {
+                if player.snapshot.theme == "system" {
+                    sync_theme("system", window, cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe_in(
+                &self.search_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.submit_search(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &self.name_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.save_playlist_name(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &self.seek_slider,
+                window,
+                |this, _, event: &SliderEvent, _, cx| {
+                    let SliderEvent::Change(value) = event;
+                    this.seek(value.start(), cx);
+                },
+            ),
+            cx.subscribe(&self.volume_slider, |this, _, event: &SliderEvent, _| {
+                let SliderEvent::Change(value) = event;
+                this.audio.volume(value.start() / 100.);
+            }),
+        ];
+        #[cfg(target_os = "macos")]
+        if !self.mini.active() {
+            self._subscriptions
+                .push(cx.observe_window_activation(window, |_, _, cx| cx.notify()));
+            self._subscriptions
+                .push(cx.observe_window_bounds(window, |_, window, _| chrome::configure(window)));
+        }
+        self.window_poll = Some(cx.spawn_in(window, async |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if view
+                    .update_in(cx, |this, window, cx| this.poll(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn refresh_lyrics(&mut self) {
+        let track = self.snapshot.current().map(|entry| entry.track.clone());
+        let key = track.as_ref().map(lyrics::key);
+        if key == self.lyric_key {
+            return;
+        }
+        self.lyric_key = key;
+        self.lyric_request = self.lyric_request.wrapping_add(1);
+        self.lyrics = LyricStatus::Missing;
+        let Some(track) = track else {
+            return;
+        };
+        let request = self.lyric_request;
+        self.lyrics = LyricStatus::Loading;
+        let tx = self.tx.clone();
+        let root = self.lyric_dir.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Reply::LyricsLoaded(request, lyrics::find(&root, &track)));
+        });
+    }
+
+    fn import_lyrics(&mut self, cx: &mut Context<Self>) {
+        if self.lyric_importing {
+            return;
+        }
+        let Some(track) = self.snapshot.current().map(|entry| entry.track.clone()) else {
+            self.fail("请先选择需要关联歌词的曲目。", false, cx);
+            return;
+        };
+        self.lyric_importing = true;
+        let chooser = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择当前曲目的 LRC 歌词".into()),
+        });
+        let root = self.lyric_dir.clone();
+        let replies = self.tx.clone();
+        cx.notify();
+        cx.spawn(async move |view, cx| match chooser.await {
+            Ok(Ok(Some(paths))) if let Some(path) = paths.first().cloned() => {
+                thread::spawn(move || {
+                    let result = lyrics::attach(&root, &track, &path);
+                    let _ = replies.send(Reply::LyricsImported(lyrics::key(&track), result));
+                });
+            }
+            response => {
+                let _ = view.update(cx, |player, cx| {
+                    player.lyric_importing = false;
+                    if response.is_err() || matches!(response, Ok(Err(_))) {
+                        player.fail("无法打开歌词文件选择器。", false, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn fail(&mut self, message: impl Into<String>, playback: bool, cx: &mut Context<Self>) {
+        self.error = Some(message.into());
+        self.error_is_playback = playback;
+        cx.notify();
+    }
+
+    fn command(&mut self, request: Value, cx: &mut Context<Self>) -> bool {
+        match call::<Snapshot>(&self.engine, request) {
+            Ok(snapshot) => {
+                self.snapshot = snapshot;
+                cx.notify();
+                true
+            }
+            Err(error) => {
+                self.fail(error.message, false, cx);
+                false
+            }
+        }
+    }
+
+    fn play_tracks(
+        &mut self,
+        tracks: Vec<Track>,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_selection(
+            json!({"op":"replace_queue","tracks":tracks,"index":index}),
+            true,
+            true,
+            window,
+            cx,
+        );
+    }
+
+    fn change_selection(
+        &mut self,
+        command: Value,
+        play: bool,
+        reload_current: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.snapshot.current_id;
+        self.flush(false);
+        if self.command(command, cx) && (self.snapshot.current_id != previous || reload_current) {
+            self.apply_selection(play, window, cx);
+        }
+    }
+
+    fn apply_selection(&mut self, play: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.audio.clear();
+        self.current_loaded = false;
+        self.recorded_play = false;
+        self.wants_play = false;
+        self.play_state = Playback::Paused;
+        self.position = self.snapshot.position_ms;
+        self.last_saved_position = self.position;
+        self.duration = self
+            .snapshot
+            .current()
+            .map_or(0, |entry| entry.track.duration_ms);
+        self.quality.clear();
+        self.error = None;
+        if self.mini.active() {
+            self.refresh_lyrics();
+        }
+        self.set_slider(window, cx);
+        if play {
+            self.start_playback(cx);
+        }
+        cx.notify();
+    }
+
+    fn start_playback(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) = self.snapshot.current() else {
+            return;
+        };
+        self.wants_play = true;
+        self.error = None;
+        if self.current_loaded {
+            self.audio.set_playing(true);
+            self.play_state = Playback::Playing;
+            self.record_play(cx);
+        } else if self.play_state != Playback::Loading {
+            self.recorded_play = false;
+            self.play_state = Playback::Loading;
+            self.audio.load(entry.track.clone(), self.position, true);
+        } else {
+            self.audio.set_playing(true);
+        }
+        cx.notify();
+    }
+
+    fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.snapshot.current_id.is_none() {
+            if let Some(entry) = self.snapshot.queue.first() {
+                self.change_selection(json!({"op":"select","id":entry.id}), true, true, window, cx);
+            }
+            return;
+        }
+        if self.wants_play {
+            self.wants_play = false;
+            self.audio.set_playing(false);
+            if self.current_loaded {
+                self.play_state = Playback::Paused;
+            }
+            self.flush(true);
+            cx.notify();
+        } else {
+            self.start_playback(cx);
+        }
+    }
+
+    fn record_play(&mut self, cx: &mut Context<Self>) {
+        if self.recorded_play {
+            return;
+        }
+        if let Some(id) = self.snapshot.current_id {
+            self.recorded_play = self.command(json!({"op":"record_play","id":id}), cx);
+        }
+    }
+
+    fn seek(&mut self, percent: f32, cx: &mut Context<Self>) {
+        if self.snapshot.current_id.is_none() || self.duration <= 0 {
+            return;
+        }
+        let position = (percent.clamp(0., 100.) / 100. * self.duration as f32) as i64;
+        if self.current_loaded || self.play_state == Playback::Loading {
+            self.audio.seek(position);
+        } else {
+            self.position = position;
+            self.flush(true);
+        }
+        cx.notify();
+    }
+
+    fn set_slider(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let percent = ratio(self.position, self.duration);
+        self.seek_slider
+            .update(cx, |slider, cx| slider.set_value(percent, window, cx));
+    }
+
+    fn flush(&mut self, force: bool) {
+        if self.position == self.last_saved_position
+            || (!force && self.last_flush.elapsed() < Duration::from_secs(2))
+        {
+            return;
+        }
+        if let Some(id) = self.snapshot.current_id
+            && call::<Snapshot>(
+                &self.engine,
+                json!({"op":"progress","id":id,"position_ms":self.position}),
+            )
+            .is_ok()
+        {
+            self.last_saved_position = self.position;
+            self.last_flush = Instant::now();
+        }
+    }
+
+    fn submit_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.search_input.read(cx).value().trim().to_owned();
+        if query.is_empty() {
+            self.fail("输入曲名、UP 主、BV 号或 B 站视频链接。", false, cx);
+            return;
+        }
+        if is_video_input(&query) {
+            self.start_lookup(
+                Lookup::Detail {
+                    input: query,
+                    play: false,
+                },
+                cx,
+            );
+        } else {
+            self.start_lookup(
+                Lookup::Search {
+                    term: query,
+                    page: 1,
+                },
+                cx,
+            );
+        }
+    }
+
+    fn start_lookup(&mut self, lookup: Lookup, cx: &mut Context<Self>) {
+        self.search_request = self.search_request.wrapping_add(1);
+        let id = self.search_request;
+        self.search_loading = true;
+        self.search_error = None;
+        self.error = None;
+        self.page = Page::Search;
+        self.narrow_queue_open = false;
+        if let Lookup::Search { term, page } = &lookup {
+            if self.query != *term || *page != self.search_page {
+                self.results = None;
+                self.result_scroll = ScrollHandle::new();
+            }
+            self.query = term.clone();
+            self.search_page = *page;
+            self.detail = None;
+        } else {
+            self.detail = None;
+            self.detail_scroll = ScrollHandle::new();
+        }
+        self.lookup = Some(lookup.clone());
+        let engine = self.engine.clone();
+        let replies = self.tx.clone();
+        thread::spawn(move || {
+            let result = match &lookup {
+                Lookup::Search { term, page } => {
+                    call(&engine, json!({"op":"search","query":term,"page":page}))
+                        .map(LookupResult::Search)
+                }
+                Lookup::Detail { input, .. } => {
+                    call(&engine, json!({"op":"detail","input":input})).map(LookupResult::Detail)
+                }
+            };
+            let _ = replies.send(Reply::Lookup(id, lookup, result));
+        });
+        cx.notify();
+    }
+
+    fn show_results(&mut self, cx: &mut Context<Self>) {
+        self.search_request = self.search_request.wrapping_add(1);
+        self.detail = None;
+        self.search_loading = false;
+        self.search_error = None;
+        self.lookup = None;
+        cx.notify();
+    }
+
+    fn pick_files(&mut self, cx: &mut Context<Self>) {
+        let result = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("打开本地音频文件".into()),
+        });
+        cx.spawn(async move |view, cx| match result.await {
+            Ok(Ok(Some(paths))) => {
+                let _ = view.update(cx, |this, _| this.load_files(paths));
+            }
+            Ok(Ok(None)) => {}
+            _ => {
+                let _ = view.update(cx, |this, cx| this.fail("无法打开文件选择器。", false, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn load_files(&mut self, files: Vec<PathBuf>) {
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = files
+                .iter()
+                .map(|path| audio::local_track(path))
+                .collect::<Result<Vec<_>, _>>();
+            let _ = tx.send(Reply::Files(result));
+        });
+    }
+
+    fn edit_playlist_name(
+        &mut self,
+        operation: LibraryInput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial = match operation {
+            LibraryInput::Create => String::new(),
+            LibraryInput::Rename(id) => self
+                .snapshot
+                .playlists
+                .iter()
+                .find(|p| p.id == id)
+                .map_or_else(String::new, |p| p.name.clone()),
+        };
+        self.name_editor = Some(operation);
+        self.name_input.update(cx, |input, cx| {
+            input.set_value(initial, window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn save_playlist_name(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.name_editor else {
+            return;
+        };
+        let name = self.name_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            self.fail("请输入歌单名称。", false, cx);
+            return;
+        }
+        let request = match editor {
+            LibraryInput::Create => json!({"op":"create_playlist","name":name}),
+            LibraryInput::Rename(id) => json!({"op":"rename_playlist","id":id,"name":name}),
+        };
+        if self.command(request, cx) {
+            if matches!(editor, LibraryInput::Create) {
+                self.selected_list = self
+                    .snapshot
+                    .playlists
+                    .iter()
+                    .find(|p| p.name == name)
+                    .map(|p| p.id);
+            }
+            self.name_editor = None;
+            self.error = None;
+            cx.notify();
+        }
+    }
+
+    fn confirm_delete_list(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = window.prompt(
+            PromptLevel::Warning,
+            "删除歌单",
+            Some("确定要删除这个本机歌单吗？"),
+            &["取消", "删除"],
+            cx,
+        );
+        cx.spawn(async move |view, cx| {
+            if selection.await == Ok(1) {
+                let _ = view.update(cx, |this, cx| {
+                    if this.command(json!({"op":"delete_playlist","id":id}), cx) {
+                        this.selected_list = None;
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn change_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) {
+        self.command(json!({"op":"set_mode","mode":mode}), cx);
+    }
+
+    fn change_theme(&mut self, theme: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.command(json!({"op":"set_theme","theme":theme}), cx) {
+            sync_theme(theme, window, cx);
+        }
+    }
+
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Library && self.remote.source.is_some() {
+            self.remote.reset(None);
+        }
+        if self.mini.active() {
+            self.refresh_lyrics();
+        }
+        let account_changed = if self.page == Page::Settings && !self.mini.active() {
+            self.login.tick(&self.engine, &self.tx)
+        } else {
+            self.login.cancel(&self.engine, &self.tx)
+        };
+        if account_changed {
+            cx.notify();
+        }
+        for reply in self.rx.try_iter().collect::<Vec<_>>() {
+            match reply {
+                Reply::Remote(generation, result) => {
+                    self.receive_remote(generation, result, window, cx);
+                }
+                Reply::Auth(reply) => {
+                    if self.login.receive(reply, &self.engine, &self.tx) {
+                        cx.notify();
+                    }
+                }
+                Reply::Lookup(id, lookup, result) if id == self.search_request => {
+                    self.search_loading = false;
+                    match result {
+                        Ok(LookupResult::Search(search)) => self.results = Some(search),
+                        Ok(LookupResult::Detail(detail)) => {
+                            let play = matches!(lookup, Lookup::Detail { play: true, .. });
+                            if play && !detail.tracks.is_empty() {
+                                self.play_tracks(
+                                    detail.tracks.clone(),
+                                    detail.selected_index,
+                                    window,
+                                    cx,
+                                );
+                            }
+                            self.detail = Some(detail);
+                        }
+                        Err(error) => self.search_error = Some(error.message),
+                    }
+                    cx.notify();
+                }
+                Reply::Files(Ok(tracks)) if !tracks.is_empty() => {
+                    self.play_tracks(tracks, 0, window, cx);
+                }
+                Reply::Files(Err(error)) => self.fail(error, false, cx),
+                Reply::LyricsLoaded(id, result) if id == self.lyric_request => {
+                    self.lyrics = match result {
+                        Ok(Some(lyrics)) => LyricStatus::Ready(lyrics),
+                        Ok(None) => LyricStatus::Missing,
+                        Err(message) => LyricStatus::Failed(message),
+                    };
+                    cx.notify();
+                }
+                Reply::LyricsImported(key, result) => {
+                    self.lyric_importing = false;
+                    match result {
+                        Ok(lyrics)
+                            if self
+                                .snapshot
+                                .current()
+                                .is_some_and(|entry| lyrics::key(&entry.track) == key) =>
+                        {
+                            self.lyric_key = Some(key);
+                            self.lyric_request = self.lyric_request.wrapping_add(1);
+                            self.lyrics = LyricStatus::Ready(lyrics);
+                            self.error = None;
+                        }
+                        Ok(_) => {}
+                        Err(message) => self.fail(message, false, cx),
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            }
+        }
+        for event in self.audio.events() {
+            match event {
+                audio::Event::Ready {
+                    duration_ms,
+                    position_ms,
+                    quality,
+                } => {
+                    self.current_loaded = true;
+                    self.position = position_ms;
+                    if duration_ms > 0 {
+                        self.duration = duration_ms;
+                    }
+                    self.quality = quality;
+                    self.play_state = if self.wants_play {
+                        Playback::Playing
+                    } else {
+                        Playback::Paused
+                    };
+                    if self.wants_play {
+                        self.record_play(cx);
+                    }
+                    self.set_slider(window, cx);
+                    cx.notify();
+                }
+                audio::Event::Position(position) => {
+                    self.position = position;
+                    self.set_slider(window, cx);
+                    cx.notify();
+                }
+                audio::Event::Finished => {
+                    self.position = 0;
+                    self.flush(true);
+                    self.change_selection(
+                        json!({"op":"next","natural":true}),
+                        true,
+                        true,
+                        window,
+                        cx,
+                    );
+                    self.set_slider(window, cx);
+                }
+                audio::Event::Failed(error) => {
+                    self.current_loaded = false;
+                    self.wants_play = false;
+                    self.play_state = Playback::Failed;
+                    self.fail(error, true, cx);
+                }
+                audio::Event::Notice(error) => {
+                    self.set_slider(window, cx);
+                    self.fail(error, false, cx);
+                }
+            }
+        }
+        self.flush(false);
+    }
+}
+
+fn is_video_input(input: &str) -> bool {
+    let lower = input.to_ascii_lowercase();
+    lower.contains("://")
+        || lower.starts_with("www.bilibili.com/")
+        || lower.starts_with("b23.tv/")
+        || (lower.starts_with("bv")
+            && lower.len() == 12
+            && lower.bytes().all(|c| c.is_ascii_alphanumeric()))
+        || lower
+            .strip_prefix("av")
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
+}
+
+fn ratio(position: i64, duration: i64) -> f32 {
+    if duration <= 0 {
+        0.
+    } else {
+        (position as f32 / duration as f32 * 100.).clamp(0., 100.)
+    }
+}
+
+fn sync_theme(theme: &str, window: &mut Window, cx: &mut App) {
+    let mode = match theme {
+        "dark" => ThemeMode::Dark,
+        "light" => ThemeMode::Light,
+        _ => match window.appearance() {
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark => ThemeMode::Dark,
+            _ => ThemeMode::Light,
+        },
+    };
+    Theme::change(mode, Some(window), cx);
+    views::apply_component_theme(mode == ThemeMode::Dark, cx);
+}
+
+fn normal_options(bounds: WindowBounds) -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("BiliMusic".into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        }),
+        window_background: gpui::WindowBackgroundAppearance::Opaque,
+        window_bounds: Some(bounds),
+        window_min_size: Some(size(px(700.), px(530.))),
+        #[cfg(target_os = "linux")]
+        app_id: Some("BiliMusic".into()),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        ..Default::default()
+    }
+}
+
+fn open_window(
+    engine: Engine,
+    data: PathBuf,
+    initial: Option<Startup>,
+    cx: &mut App,
+) -> gpui::Result<()> {
+    let options = normal_options(WindowBounds::centered(size(px(1280.), px(806.)), cx));
+    cx.open_window(options, move |window, cx| {
+        let player: Entity<Player> = cx.new(|cx| Player::new(engine, &data, initial, window, cx));
+        cx.set_global(ActivePlayer(player.downgrade()));
+        mini::attach_window(&player, window, cx);
+        cx.new(|cx| Root::new(player, window, cx))
+    })?;
+    Ok(())
+}
+
+fn main() {
+    let data_override = std::env::var_os("BILIMUSIC_DATA_DIR");
+    let data = data_override.as_ref().map(PathBuf::from).or_else(|| {
+        directories::ProjectDirs::from("app", "BiliMusic", "BiliMusic")
+            .map(|dirs| dirs.data_dir().to_owned())
+    });
+    let Some(data) = data else {
+        eprintln!("BiliMusic 无法定位应用数据目录。");
+        std::process::exit(1);
+    };
+    let opened = if data_override.is_some() {
+        Engine::open(&data)
+    } else {
+        Engine::open_with_account_store(&data, Arc::new(account_store::SystemAccountStore))
+    };
+    let engine = match opened {
+        Ok(engine) => engine,
+        Err(error) => {
+            eprintln!("BiliMusic 无法打开本机音乐库。{error}");
+            std::process::exit(1);
+        }
+    };
+    let mut args = std::env::args_os().skip(1);
+    let initial = if args.next().as_deref() == Some(std::ffi::OsStr::new("--play")) {
+        args.next().map(|arg| {
+            if let Some(input) = arg.to_str().filter(|value| is_video_input(value)) {
+                Startup::Bilibili(input.to_owned())
+            } else {
+                Startup::File(PathBuf::from(arg))
+            }
+        })
+    } else {
+        None
+    };
+    let reopen_engine = engine.clone();
+    let reopen_data = data.clone();
+    let app = Application::new().with_assets(assets::Assets);
+    app.on_reopen(move |cx| {
+        if let Some(window) = cx.windows().first().copied() {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        } else if let Err(error) = open_window(reopen_engine.clone(), reopen_data.clone(), None, cx)
+        {
+            eprintln!("{error}");
+        }
+    });
+    app.run(move |cx| {
+        gpui_component::init(cx);
+        let modifier = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        cx.bind_keys([
+            KeyBinding::new(&format!("{modifier}-q"), Quit, None),
+            KeyBinding::new(&format!("{modifier}-o"), OpenFile, None),
+            KeyBinding::new(&format!("{modifier}-l"), FocusSearch, None),
+            KeyBinding::new(&format!("{modifier}-shift-m"), ToggleMini, None),
+            KeyBinding::new(&format!("{modifier}-shift-l"), ImportLyrics, None),
+            KeyBinding::new("escape", RestoreMain, Some("MiniPlayer")),
+            KeyBinding::new("space", ToggleMiniPlayback, Some("MiniPlayer")),
+            KeyBinding::new(&format!("{modifier}-shift-p"), PinMini, Some("MiniPlayer")),
+        ]);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_app_quit(|cx| {
+            if let Some(view) = cx
+                .try_global::<ActivePlayer>()
+                .map(|player| player.0.clone())
+            {
+                let _ = view.update(cx, |player, _| player.flush(true));
+            }
+            async {}
+        })
+        .detach();
+        cx.on_window_closed(|cx| {
+            if !cfg!(target_os = "macos") && cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        cx.set_menus(vec![
+            Menu {
+                name: "BiliMusic".into(),
+                items: vec![MenuItem::action("退出 BiliMusic", Quit)],
+            },
+            Menu {
+                name: "文件".into(),
+                items: vec![
+                    MenuItem::action("打开本地音频…", OpenFile),
+                    MenuItem::action("关联当前曲目的 LRC 歌词…", ImportLyrics),
+                ],
+            },
+            Menu {
+                name: "窗口".into(),
+                items: vec![MenuItem::action("切换迷你播放器", ToggleMini)],
+            },
+        ]);
+        if let Err(error) = open_window(engine, data, initial, cx) {
+            eprintln!("BiliMusic 无法打开桌面窗口。{error}");
+            cx.quit();
+        } else {
+            cx.activate(true);
+        }
+    });
+}
+
+impl Render for Player {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.mini.active() {
+            self.mini_view(window, cx).into_any_element()
+        } else {
+            self.view(window, cx).into_any_element()
+        }
+    }
+}

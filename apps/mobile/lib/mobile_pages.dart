@@ -1,0 +1,1106 @@
+import 'dart:async';
+import 'dart:ui' show FontFeature, ImageByteFormat, ImageFilter;
+
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart' show ShadDecoration, ShadInput;
+import 'package:signals_flutter/signals_flutter.dart';
+
+import 'music_controller.dart';
+
+part 'mobile_style.dart';
+part 'mobile_player.dart';
+part 'mobile_sheets.dart';
+part 'mobile_account.dart';
+part 'mobile_remote_library.dart';
+
+class MobileShell extends StatelessWidget {
+  const MobileShell({super.key, required this.controller, required this.shell});
+
+  final MusicController controller;
+  final StatefulNavigationShell shell;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = _colors(context);
+    return _Atmosphere(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              Padding(
+                padding: _pageInsets(context, top: 4, bottom: 7),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        gradient: MediaQuery.highContrastOf(context)
+                            ? null
+                            : _featureGradient(context),
+                        color: colors.primaryContainer,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: colors.outlineVariant),
+                      ),
+                      child: Icon(
+                        Icons.multiline_chart_rounded,
+                        size: 21,
+                        color: colors.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        'BiliMusic',
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -.38,
+                            ),
+                      ),
+                    ),
+                    _IconControl(
+                      label: '设置',
+                      onPressed: () => context.push('/settings'),
+                      icon: Icons.tune_rounded,
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(child: shell),
+            ],
+          ),
+        ),
+        bottomNavigationBar: SignalBuilder(
+          builder: (context) {
+            final state = controller.snapshot.value;
+            final current = state.current;
+            if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+              return const SizedBox.shrink();
+            }
+            final gutter = _gutter(context);
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 8),
+                child: SurfacePanel(
+                  radius: 22,
+                  glass: true,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (current != null) ...[
+                        _MiniPlayer(controller, current),
+                      ] else if (state.queue.isNotEmpty) ...[
+                        ListTile(
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            12,
+                            0,
+                            8,
+                            0,
+                          ),
+                          leading: const _IconTile(Icons.queue_music_rounded),
+                          title: const Text('播放队列'),
+                          trailing: _IconControl(
+                            label: '从队列播放',
+                            icon: Icons.play_arrow_rounded,
+                            selected: true,
+                            onPressed: () => controller.command('play'),
+                          ),
+                          onTap: () => showQueue(context, controller),
+                        ),
+                        const _TrackDivider(),
+                      ],
+                      _NavigationDock(
+                        index: shell.currentIndex,
+                        select: shell.goBranch,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _NavigationDock extends StatelessWidget {
+  const _NavigationDock({required this.index, required this.select});
+
+  final int index;
+  final ValueChanged<int> select;
+
+  static const destinations = [
+    ('发现', Icons.explore_outlined, Icons.explore),
+    ('搜索', Icons.search_rounded, Icons.search_rounded),
+    ('音乐库', Icons.library_music_outlined, Icons.library_music),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = _colors(context);
+    return Padding(
+      padding: const EdgeInsets.all(4),
+      child: Row(
+        children: [
+          for (
+            var destination = 0;
+            destination < destinations.length;
+            ++destination
+          )
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: index == destination,
+                child: Ink(
+                  decoration: index == destination
+                      ? BoxDecoration(
+                          color: colors.primaryContainer,
+                          borderRadius: BorderRadius.circular(17),
+                        )
+                      : null,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(17),
+                    onTap: () => select(destination),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 7,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ExcludeSemantics(
+                            child: Icon(
+                              index == destination
+                                  ? destinations[destination].$3
+                                  : destinations[destination].$2,
+                              size: 21,
+                              color: index == destination
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            destinations[destination].$1,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: index == destination
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                              fontSize: 11,
+                              height: 1.2,
+                              fontWeight: index == destination
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniPlayer extends StatelessWidget {
+  const _MiniPlayer(this.controller, this.entry);
+
+  final MusicController controller;
+  final QueueEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final track = entry.track;
+    final colors = _colors(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 5),
+          child: Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: '打开正在播放',
+                  child: InkWell(
+                    onTap: () => context.push('/playing'),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+                      child: Row(
+                        children: [
+                          CoverArt(track.cover, size: 42),
+                          const SizedBox(width: 10),
+                          Expanded(child: _TrackLabel(track)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              _PlayButton(controller, large: false),
+              IconButton(
+                tooltip: '播放队列',
+                color: colors.primary,
+                onPressed: () => showQueue(context, controller),
+                icon: const Icon(Icons.queue_music_rounded, size: 23),
+              ),
+            ],
+          ),
+        ),
+        SignalBuilder(
+          builder: (context) => LinearProgressIndicator(
+            minHeight: 3,
+            value: track.duration <= 0
+                ? 0
+                : (controller.position.value / track.duration).clamp(0, 1),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Widget _pageTitle(BuildContext context, String text) => Text(
+  text,
+  style: Theme.of(context).textTheme.headlineMedium
+      ?.copyWith(fontWeight: FontWeight.w800),
+);
+
+class DiscoverPage extends StatelessWidget {
+  const DiscoverPage(this.controller, {super.key});
+
+  final MusicController controller;
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final state = controller.snapshot.value;
+      final track = state.current?.track;
+      final colors = _colors(context);
+      final playlist = track == null
+          ? null
+          : state.playlists
+                .where((list) => list.id != 1 && list.tracks.any(track.sameAs))
+                .firstOrNull;
+      final playing = controller.status.value == 'playing';
+      return ListView(
+        padding: _pageInsets(context),
+        children: [
+          _pageTitle(context, '发现'),
+          const SizedBox(height: 14),
+          SurfacePanel(
+            radius: 15,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+              minTileHeight: 51,
+              leading: Icon(
+                Icons.search_rounded,
+                color: colors.primary,
+                size: 21,
+              ),
+              title: Text(
+                '搜索音乐或粘贴链接',
+                style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              trailing: Icon(
+                Icons.arrow_forward_rounded,
+                color: colors.primary,
+                size: 19,
+              ),
+              onTap: () => context.go('/search'),
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (controller.loading.value)
+            const LinearProgressIndicator()
+          else if (track == null)
+            _DiscoveryHero(
+              title: '开始听歌',
+              detail: '从 B 站搜索音乐，或粘贴视频链接。',
+              icon: Icons.search_rounded,
+              action: '搜索音乐',
+              onPressed: () => context.go('/search'),
+            )
+          else
+            _DiscoveryHero(
+              title: playlist?.name ?? track.title,
+              detail: [
+                if (playlist != null) track.title,
+                track.artist,
+              ].where((part) => part.isNotEmpty).join(' · '),
+              cover: track.cover,
+              icon: playing
+                  ? Icons.music_note_rounded
+                  : Icons.play_arrow_rounded,
+              action: playing ? (playlist == null ? '正在播放' : '查看歌单') : '继续播放',
+              onPressed: playing
+                  ? () => playlist == null
+                        ? context.push('/playing')
+                        : showPlaylist(context, controller, playlist.id)
+                  : () => controller.command('play'),
+            ),
+          if (controller.error.value case final message?) ...[
+            const SizedBox(height: 12),
+            _ErrorPanel(
+              message,
+              retry: controller.loading.value ? null : controller.initialize,
+            ),
+          ],
+          const SizedBox(height: 21),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '最近播放',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              if (state.history.isNotEmpty)
+                TextButton(
+                  onPressed: () => showHistory(context, controller),
+                  child: const Text('查看全部'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (state.history.isEmpty)
+            const _EmptyCard(
+              icon: Icons.history_rounded,
+              message: '收听过的曲目会显示在这里。',
+            )
+          else
+            SurfacePanel(
+              child: Column(
+                children: [
+                  for (final (index, track)
+                      in state.history.take(3).indexed) ...[
+                    if (index > 0) const _TrackDivider(),
+                    TrackRow(
+                      track,
+                      onTap: () => controller.play([track]),
+                      onMore: () =>
+                          showTrackActions(context, controller, track),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+class _DiscoveryHero extends StatelessWidget {
+  const _DiscoveryHero({
+    required this.title,
+    required this.detail,
+    required this.icon,
+    required this.action,
+    required this.onPressed,
+    this.cover,
+  });
+
+  final String title;
+  final String detail;
+  final String? cover;
+  final IconData icon;
+  final String action;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = _colors(context);
+    final hasTrack = cover != null;
+    final highContrast = MediaQuery.highContrastOf(context);
+    return SurfacePanel(
+      radius: 24,
+      color: colors.primaryContainer,
+      gradient: _featureGradient(context),
+      floating: true,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final roomForArt =
+              MediaQuery.textScalerOf(context).scale(14) < 21 &&
+              constraints.maxWidth >= 258;
+          final artSize = (constraints.maxWidth * .35).clamp(88.0, 126.0);
+          return Stack(
+            alignment: Alignment.centerRight,
+            children: [
+              if (roomForArt && !highContrast)
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(.83, -.24),
+                        radius: .76,
+                        colors: _isLight(context)
+                            ? const [Color(0xffa9d8dc), Color(0x00d2eeea)]
+                            : const [Color(0xff295b65), Color(0x00295b65)],
+                      ),
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (hasTrack) ...[
+                            Text(
+                              '继续收听',
+                              style: TextStyle(
+                                color: colors.primary,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                          ],
+                          Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.headlineSmall,
+                          ),
+                          const SizedBox(height: 6),
+                          if (detail.isNotEmpty)
+                            Text(
+                              detail,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                height: 1.42,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          const SizedBox(height: 11),
+                          _PrimaryAction(
+                            icon: icon,
+                            label: action,
+                            onPressed: onPressed,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (roomForArt) ...[
+                      const SizedBox(width: 12),
+                      if (hasTrack)
+                        CoverArt(cover!, size: artSize, radius: 18, lit: true)
+                      else
+                        _RecordMark(size: artSize),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _TrackDivider extends StatelessWidget {
+  const _TrackDivider();
+
+  @override
+  Widget build(BuildContext context) => Divider(
+    indent: 12,
+    endIndent: 12,
+    height: 1,
+    color: _colors(context).outlineVariant,
+  );
+}
+
+class SearchPage extends HookWidget {
+  const SearchPage(this.controller, {super.key});
+
+  final MusicController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final field = useTextEditingController(text: controller.query.value);
+    final focus = useFocusNode();
+    final focused = useListenableSelector(focus, () => focus.hasFocus);
+    final generation = useRef(0);
+    final opening = useState(false);
+    final detailError = useState<String?>(null);
+
+    Future<void> open(String input) async {
+      final request = ++generation.value;
+      opening.value = true;
+      detailError.value = null;
+      try {
+        final data = await controller.detail(input);
+        if (context.mounted && request == generation.value) {
+          opening.value = false;
+          await showDetail(context, controller, data);
+        }
+      } catch (failure) {
+        if (context.mounted && request == generation.value) {
+          detailError.value = failure.toString();
+        }
+      } finally {
+        if (context.mounted && request == generation.value) {
+          opening.value = false;
+        }
+      }
+    }
+
+    Future<void> submit(String value) {
+      FocusScope.of(context).unfocus();
+      ++generation.value;
+      opening.value = false;
+      detailError.value = null;
+      return looksLikeLink(value)
+          ? open(value.trim())
+          : controller.search(value);
+    }
+
+    return SignalBuilder(
+      builder: (context) {
+        final results = controller.results.value;
+        final colors = _colors(context);
+        final message = detailError.value ?? controller.resultError.value;
+        return ListView(
+          padding: _pageInsets(context),
+          children: [
+            _pageTitle(context, '搜索'),
+            const SizedBox(height: 14),
+            SurfacePanel(
+              radius: 15,
+              emphasized: focused,
+              child: ShadInput(
+                controller: field,
+                focusNode: focus,
+                decoration: ShadDecoration.none,
+                cursorColor: colors.primary,
+                padding: const EdgeInsets.fromLTRB(14, 0, 3, 0),
+                placeholder: const Text(
+                  '搜索音乐或粘贴链接',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                placeholderStyle: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+                style: TextStyle(color: colors.onSurface),
+                leading: Icon(
+                  Icons.search_rounded,
+                  color: colors.primary,
+                  size: 21,
+                ),
+                minLines: 1,
+                autocorrect: false,
+                textInputAction: TextInputAction.search,
+                onSubmitted: submit,
+                trailing: IconButton(
+                  tooltip: '提交搜索',
+                  color: colors.primary,
+                  onPressed: () => submit(field.text),
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (opening.value || controller.searching.value)
+              const LinearProgressIndicator(),
+            if (message != null)
+              _ErrorPanel(message, retry: () => submit(field.text)),
+            if (results.isEmpty &&
+                message == null &&
+                !controller.searching.value &&
+                !opening.value)
+              _EmptyCard(
+                icon: Icons.travel_explore_rounded,
+                message: controller.query.value.isEmpty
+                    ? '输入关键词、视频链接或 BV 号。'
+                    : '没有找到符合条件的内容。',
+              ),
+            if (results.isNotEmpty)
+              SurfacePanel(
+                child: Column(
+                  children: [
+                    for (final (index, track) in results.indexed) ...[
+                      if (index > 0) const _TrackDivider(),
+                      TrackRow(track, onTap: () => open(track.bvid)),
+                    ],
+                  ],
+                ),
+              ),
+            if (controller.hasMore.value && !controller.searching.value)
+              TextButton(
+                onPressed: () =>
+                    controller.search(controller.query.value, append: true),
+                child: const Text('加载更多'),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class LibraryPage extends StatelessWidget {
+  const LibraryPage(this.controller, {super.key});
+
+  final MusicController controller;
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final lists = controller.snapshot.value.playlists;
+      return ListView(
+        padding: _pageInsets(context),
+        children: [
+          Row(
+            children: [
+              Expanded(child: _pageTitle(context, '音乐库')),
+              _IconControl(
+                label: '新建歌单',
+                onPressed: () => _editPlaylist(context, controller),
+                icon: Icons.add_rounded,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SurfacePanel(
+            color: _colors(context).primaryContainer,
+            gradient: _featureGradient(context),
+            child: _LibraryTile(
+              icon: Icons.history_rounded,
+              title: '播放历史',
+              subtitle: '${controller.snapshot.value.history.length} 首曲目',
+              onTap: () => showHistory(context, controller),
+            ),
+          ),
+          const SizedBox(height: 21),
+          Text('我的歌单', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          if (lists.isEmpty)
+            const _EmptyCard(
+              icon: Icons.library_music_outlined,
+              message: '新建歌单，或把喜欢的曲目加入音乐库。',
+            )
+          else
+            SurfacePanel(
+              child: Column(
+                children: [
+                  for (final (index, list) in lists.indexed) ...[
+                    if (index > 0) const _TrackDivider(),
+                    _LibraryTile(
+                      icon: list.id == 1
+                          ? Icons.favorite_border_rounded
+                          : Icons.library_music_outlined,
+                      title: list.name,
+                      subtitle: '${list.tracks.length} 首曲目',
+                      onTap: () => showPlaylist(context, controller, list.id),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          const SizedBox(height: 21),
+          Text('哔哩哔哩', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          SurfacePanel(
+            child: Column(
+              children: [
+                for (final (index, source)
+                    in RemoteLibrarySource.values.indexed) ...[
+                  if (index > 0) const _TrackDivider(),
+                  _LibraryTile(
+                    icon: source.icon,
+                    title: source.title,
+                    onTap: () =>
+                        context.push('/bilibili-library/${source.name}'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (controller.error.value case final message?) ...[
+            const SizedBox(height: 12),
+            _ErrorPanel(message),
+          ],
+        ],
+      );
+    },
+  );
+}
+
+class _LibraryTile extends StatelessWidget {
+  const _LibraryTile({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.onTap,
+    this.trailing,
+    this.selected = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+    minTileHeight: 61,
+    horizontalTitleGap: 10,
+    minLeadingWidth: 38,
+    leading: _IconTile(icon, selected: selected),
+    title: Text(
+      title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontWeight: FontWeight.w700),
+    ),
+    subtitle: subtitle == null
+        ? null
+        : Text(
+            subtitle!,
+            style: TextStyle(color: _colors(context).onSurfaceVariant),
+          ),
+    trailing:
+        trailing ??
+        (onTap == null ? null : const Icon(Icons.chevron_right_rounded)),
+    onTap: onTap,
+    selected: selected,
+  );
+}
+
+class _ModalHeader extends StatelessWidget {
+  const _ModalHeader({
+    required this.title,
+    required this.label,
+    this.icon = Icons.arrow_back_rounded,
+    this.trailing,
+    this.onBack,
+  });
+
+  final String title;
+  final String label;
+  final IconData icon;
+  final Widget? trailing;
+  final VoidCallback? onBack;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: _pageInsets(context, top: 4, bottom: 7),
+    child: Row(
+      children: [
+        _IconControl(
+          label: label,
+          icon: icon,
+          onPressed:
+              onBack ??
+              () => context.canPop() ? context.pop() : context.go('/'),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
+        trailing ?? const SizedBox(width: 48),
+      ],
+    ),
+  );
+}
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage(this.controller, {super.key});
+  final MusicController controller;
+
+  @override
+  Widget build(BuildContext context) => _Atmosphere(
+    child: Scaffold(
+      backgroundColor: Colors.transparent,
+      body: SafeArea(
+        child: Column(
+          children: [
+            const _ModalHeader(title: '设置', label: '返回'),
+            Expanded(
+              child: SignalBuilder(
+                builder: (context) {
+                  final theme = controller.snapshot.value.theme;
+                  const options = [
+                    ('system', '跟随系统', Icons.settings_suggest_outlined),
+                    ('light', '浅色', Icons.light_mode_outlined),
+                    ('dark', '深色', Icons.dark_mode_outlined),
+                  ];
+                  return ListView(
+                    padding: _pageInsets(context, top: 13),
+                    children: [
+                      Text(
+                        '哔哩哔哩账号',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 9),
+                      _AccountSettings(controller),
+                      const SizedBox(height: 22),
+                      Text('外观', style: Theme.of(context).textTheme.titleLarge),
+                      const SizedBox(height: 9),
+                      SurfacePanel(
+                        child: Column(
+                          children: [
+                            for (final (index, item) in options.indexed) ...[
+                              if (index > 0) const _TrackDivider(),
+                              _LibraryTile(
+                                icon: item.$3,
+                                title: item.$2,
+                                selected: item.$1 == theme,
+                                trailing: item.$1 == theme
+                                    ? const Icon(Icons.check_circle_rounded)
+                                    : const SizedBox(width: 24),
+                                onTap: () => controller.command('set_theme', {
+                                  'theme': item.$1,
+                                }),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      Text(
+                        '音源与播放',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 9),
+                      const SurfacePanel(
+                        child: _LibraryTile(
+                          icon: Icons.graphic_eq_rounded,
+                          title: '自动音质',
+                          subtitle: '按当前权限与设备兼容能力选择音轨',
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      Text(
+                        '关于 BiliMusic',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 9),
+                      const _SupportCard(),
+                      if (controller.error.value case final message?) ...[
+                        const SizedBox(height: 12),
+                        _ErrorPanel(message),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _SupportCard extends StatelessWidget {
+  const _SupportCard();
+
+  @override
+  Widget build(BuildContext context) => SurfacePanel(
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('支持创作', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 6),
+          const Text('如果 BiliMusic 对你有帮助，欢迎使用微信或支付宝扫码赞赏，支持后续开发。'),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const gap = 12.0;
+              final available = constraints.maxWidth;
+              final width =
+                  (available >= 300 ? (available - gap) / 2 : available)
+                      .clamp(0.0, 210.0)
+                      .toDouble();
+              return Align(
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final (label, asset) in const [
+                      ('微信', 'assets/support/wechat.jpg'),
+                      ('支付宝', 'assets/support/alipay.jpg'),
+                    ])
+                      SizedBox(
+                        width: width,
+                        child: Column(
+                          children: [
+                            Image.asset(
+                              asset,
+                              width: width,
+                              height: width * 1.38,
+                              fit: BoxFit.contain,
+                              semanticLabel: '$label赞赏二维码',
+                            ),
+                            const SizedBox(height: 6),
+                            Text(label, textAlign: TextAlign.center),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class TrackRow extends StatelessWidget {
+  const TrackRow(
+    this.track, {
+    super.key,
+    this.onTap,
+    this.onMore,
+    this.current = false,
+    this.trailing,
+  });
+  final Track track;
+  final VoidCallback? onTap;
+  final VoidCallback? onMore;
+  final bool current;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    minTileHeight: 62,
+    minLeadingWidth: 42,
+    horizontalTitleGap: 10,
+    selected: current,
+    selectedTileColor: _colors(context).primaryContainer,
+    selectedColor: _colors(context).primary,
+    contentPadding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+    onTap: onTap,
+    leading: CoverArt(track.cover, size: 42),
+    title: Text(
+      track.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontWeight: FontWeight.w700),
+    ),
+    subtitle: Text(
+      track.artist,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(color: _colors(context).onSurfaceVariant),
+    ),
+    trailing:
+        trailing ??
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (current)
+              const Padding(
+                padding: EdgeInsets.only(right: 7),
+                child: Icon(Icons.graphic_eq_rounded, size: 16),
+              ),
+            if (track.duration > 0 &&
+                MediaQuery.textScalerOf(context).scale(14) < 25)
+              Text(
+                timeLabel(track.duration),
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  color: _colors(context).onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontSize: 12,
+                ),
+              ),
+            if (onMore != null)
+              IconButton(
+                tooltip: '曲目操作',
+                icon: const Icon(Icons.more_horiz_rounded),
+                onPressed: onMore,
+              ),
+          ],
+        ),
+  );
+}
+
+class _TrackLabel extends StatelessWidget {
+  const _TrackLabel(this.track);
+  final Track track;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        track.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      Text(
+        track.artist,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12,
+          color: _colors(context).onSurfaceVariant,
+        ),
+      ),
+    ],
+  );
+}
+
+class _ErrorPanel extends StatelessWidget {
+  const _ErrorPanel(this.message, {this.retry});
+  final String message;
+  final VoidCallback? retry;
+
+  @override
+  Widget build(BuildContext context) => SurfacePanel(
+    child: ListTile(
+      leading: Icon(Icons.info_outline, color: _colors(context).error),
+      title: Text(message),
+      trailing: retry == null
+          ? null
+          : TextButton(onPressed: retry, child: const Text('重试')),
+    ),
+  );
+}

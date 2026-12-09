@@ -1,0 +1,291 @@
+use crate::model::Track;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+const FILE_LIMIT: u64 = 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Line {
+    pub time_ms: i64,
+    pub text: String,
+}
+
+pub(super) struct Lyrics {
+    lines: Vec<Line>,
+}
+
+pub(super) type TrackKey = (String, i64);
+
+impl Lyrics {
+    pub fn active(&self, position: i64) -> Option<usize> {
+        self.lines
+            .partition_point(|line| line.time_ms <= position)
+            .checked_sub(1)
+    }
+
+    pub fn line(&self, index: usize) -> Option<&Line> {
+        self.lines.get(index)
+    }
+}
+
+pub(super) fn key(track: &Track) -> TrackKey {
+    (track.bvid.clone(), track.cid)
+}
+
+fn stored_file(root: &Path, track: &Track) -> PathBuf {
+    let mut hash = Sha256::new();
+    hash.update(track.bvid.as_bytes());
+    hash.update(track.cid.to_be_bytes());
+    root.join(format!("{:x}.lrc", hash.finalize()))
+}
+
+pub(super) fn find(root: &Path, track: &Track) -> Result<Option<Lyrics>, String> {
+    let saved = stored_file(root, track);
+    if let Some(text) = read_optional(&saved)? {
+        return parse(&text).map(Some);
+    }
+
+    if let Some(path) = &track.local_path {
+        for extension in ["lrc", "LRC"] {
+            let candidate = Path::new(path).with_extension(extension);
+            if candidate != Path::new(path)
+                && let Some(text) = read_optional(&candidate)?
+            {
+                return parse(&text).map(Some);
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn attach(root: &Path, track: &Track, path: &Path) -> Result<Lyrics, String> {
+    if !path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc"))
+    {
+        return Err("请选择 .lrc 歌词文件。".into());
+    }
+    let text = read_optional(path)?.ok_or("找不到选中的歌词文件。")?;
+    let lyrics = parse(&text)?;
+    if text.len() as u64 > FILE_LIMIT {
+        return Err("歌词转换为 UTF-8 后超过 1 MiB。".into());
+    }
+    fs::create_dir_all(root).map_err(|_| "无法创建本机歌词目录。")?;
+
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let temporary = root.join(format!(
+        ".import-{}-{}.tmp",
+        std::process::id(),
+        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed),
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|_| "无法保存当前曲目的歌词。")?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| fs::rename(&temporary, stored_file(root, track)));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+        return Err("无法保存当前曲目的歌词。".into());
+    }
+    Ok(lyrics)
+}
+
+fn read_optional(path: &Path) -> Result<Option<String>, String> {
+    let access_error = || "无法读取歌词文件。".to_owned();
+    let metadata = match path.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(access_error()),
+    };
+    if !metadata.is_file() {
+        return Err(access_error());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|_| access_error())?
+        .take(FILE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| access_error())?;
+    if bytes.len() as u64 > FILE_LIMIT {
+        return Err("歌词文件超过 1 MiB。".into());
+    }
+    let encoding_error = || "请使用 UTF-8 或 UTF-16 编码的 LRC 歌词。".to_owned();
+    for (bom, convert) in [
+        ([0xff, 0xfe], u16::from_le_bytes as fn([u8; 2]) -> u16),
+        ([0xfe, 0xff], u16::from_be_bytes as fn([u8; 2]) -> u16),
+    ] {
+        if let Some(content) = bytes.strip_prefix(&bom) {
+            let chunks = content.chunks_exact(2);
+            if !chunks.remainder().is_empty() {
+                return Err(encoding_error());
+            }
+            let text = char::decode_utf16(chunks.map(|pair| convert([pair[0], pair[1]])))
+                .collect::<Result<String, _>>()
+                .map_err(|_| encoding_error())?;
+            return Ok(Some(text));
+        }
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| encoding_error())
+}
+
+fn parse(source: &str) -> Result<Lyrics, String> {
+    let mut lines = Vec::new();
+    let mut offset = 0_i64;
+    for raw in source.trim_start_matches('\u{feff}').lines() {
+        let mut text = raw.trim();
+        let mut timestamps = Vec::new();
+        while let Some((tag, remainder)) =
+            text.strip_prefix('[').and_then(|rest| rest.split_once(']'))
+        {
+            if let Some(value) = tag.strip_prefix("offset:") {
+                if let Ok(value) = value.trim().parse::<i64>() {
+                    offset = value;
+                }
+            } else if let Some(timestamp) = timestamp(tag) {
+                timestamps.push(timestamp);
+            } else if !timestamps.is_empty() {
+                break;
+            }
+            text = remainder;
+        }
+        for time_ms in timestamps {
+            lines.push(Line {
+                time_ms,
+                text: text.trim().to_owned(),
+            });
+        }
+    }
+    if lines.iter().all(|line| line.text.is_empty()) {
+        return Err("歌词中没有可用的时间戳和文字。".into());
+    }
+    for line in &mut lines {
+        line.time_ms = line.time_ms.saturating_add(offset).max(0);
+    }
+    lines.sort_by_key(|line| line.time_ms);
+    let mut unique: Vec<Line> = Vec::with_capacity(lines.len());
+    for line in lines {
+        if let Some(previous) = unique.last_mut()
+            && previous.time_ms == line.time_ms
+        {
+            if !line.text.is_empty() && previous.text != line.text {
+                if !previous.text.is_empty() {
+                    previous.text.push_str(" / ");
+                }
+                previous.text.push_str(&line.text);
+            }
+        } else {
+            unique.push(line);
+        }
+    }
+    Ok(Lyrics { lines: unique })
+}
+
+fn timestamp(value: &str) -> Option<i64> {
+    let (minutes, rest) = value.split_once(':')?;
+    let (seconds, fraction) = rest.split_once(['.', ':']).unwrap_or((rest, ""));
+    fn digits(value: &str) -> Option<i64> {
+        if value.is_empty() || !value.bytes().all(|digit| digit.is_ascii_digit()) {
+            return None;
+        }
+        value.parse().ok()
+    }
+    let minutes = digits(minutes)?;
+    let seconds = digits(seconds).filter(|seconds| *seconds < 60)?;
+    let millis = if fraction.is_empty() {
+        0
+    } else {
+        if fraction.len() > 3 {
+            return None;
+        }
+        digits(fraction)? * 10_i64.pow(3 - fraction.len() as u32)
+    };
+    minutes
+        .checked_mul(60_000)?
+        .checked_add(seconds * 1_000 + millis)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_and_backward_seeks_follow_sorted_lrc_with_global_offset() {
+        let lyrics = parse("\u{feff}[00:03.200]后\n[00:01.2][00:02:20]先\n[offset:-200]\n[00:03.200]译文\n[00:04.000]").unwrap();
+        assert_eq!(lyrics.active(999), None);
+        assert_eq!(
+            lyrics.line(lyrics.active(3_500).unwrap()).unwrap().text,
+            "后 / 译文"
+        );
+        assert_eq!(
+            lyrics.line(lyrics.active(1_000).unwrap()).unwrap().text,
+            "先"
+        );
+        assert_eq!(lyrics.line(lyrics.active(3_800).unwrap()).unwrap().text, "");
+    }
+
+    #[test]
+    fn malformed_or_untimed_lyrics_are_rejected() {
+        assert!(parse("[ar:例]\n只有歌词，缺少时间\n[12:60.05]错误").is_err());
+    }
+    #[test]
+    fn attached_copy_overrides_local_sidecar_and_is_scoped_to_each_part() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("bilimusic-lyrics-{}-{stamp}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let fixture = Fixture(path);
+        let song = fixture.0.join("song.wav");
+        fs::write(song.with_extension("LRC"), "[00:00]伴随文件").unwrap();
+        let mut track = Track::local(&song, 60_000).unwrap();
+        let store = fixture.0.join("store");
+        assert_eq!(
+            find(&store, &track).unwrap().unwrap().line(0).unwrap().text,
+            "伴随文件"
+        );
+
+        let selected = fixture.0.join("选中的歌词.LRC");
+        let utf16 = [0xff, 0xfe]
+            .into_iter()
+            .chain(
+                "[00:00]已关联的歌词"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect::<Vec<_>>();
+        fs::write(&selected, utf16).unwrap();
+        attach(&store, &track, &selected).unwrap();
+        fs::remove_file(&selected).unwrap();
+        assert_eq!(
+            find(&store, &track).unwrap().unwrap().line(0).unwrap().text,
+            "已关联的歌词"
+        );
+
+        track.cid += 1;
+        assert_eq!(
+            find(&store, &track).unwrap().unwrap().line(0).unwrap().text,
+            "伴随文件"
+        );
+    }
+}

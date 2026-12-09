@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_app_name">BiliMusic</string>
+    <string name="widget_description">查看当前曲目，在主屏幕播放或暂停。</string>
+    <string name="widget_empty_status">音乐播放器</string>
+    <string name="widget_empty_hint">打开应用，开始听歌</string>
+    <string name="widget_open_player">打开播放器</string>
+    <string name="widget_paused">已暂停</string>
+    <string name="widget_playing">正在播放</string>
+    <string name="widget_buffering">正在缓冲</string>
+    <string name="widget_play_action">播放</string>
+    <string name="widget_pause_action">暂停</string>
+    <color name="widget_panel_start">#EAF5F5</color>
+    <color name="widget_panel_end">#D4EFEA</color>
+    <color name="widget_edge">#CBDFDF</color>
+    <color name="widget_accent">#0C666E</color>
+    <color name="widget_text">#15383E</color>
+    <color name="widget_text_secondary">#496870</color>
+</resources>

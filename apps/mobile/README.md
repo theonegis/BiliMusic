@@ -1,0 +1,58 @@
+# BiliMusic 移动端
+
+Flutter 提供发现、搜索、音乐库、设置和播放器。Pigeon 把 Flutter 命令发给原生播放会话，再经 C ABI 或 JNI 调用本仓 `crates/bilimusic-core`。iOS 使用 AVPlayer 与系统媒体控制，Android 使用 Media3 ExoPlayer、媒体前台服务和系统 MediaSession。两端由 Rust 保存本机歌单、队列和上次播放位置。
+
+## 开发环境
+
+- Flutter SDK 与 Rust。已用 Flutter 3.50、Dart 3.14 和 Rust 1.100 验证。
+- iOS 使用 macOS 和 Xcode，最低 iOS 15。Android 使用 JDK 17、SDK Platform 36、NDK 28.2.13676358 和 CMake 3.22.1，最低 Android 7。
+- 安装需要的 Rust 目标。正常 Flutter 构建会调用 Gradle 或 Xcode 自动构建 Rust 静态库，使用仓库根目录的 `Cargo.lock`。Flutter 会在首次 Android 构建时从 SDK 生成缺少的 Gradle 启动脚本和 wrapper jar。
+
+在仓库根目录运行环境准备和 Dart 检查。
+
+```sh
+cd apps/mobile
+flutter pub get
+flutter analyze
+flutter test
+```
+
+### iOS
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+flutter build ios --debug --simulator
+flutter run -d <iOS-simulator-ID>
+```
+
+真实设备运行时，在 Xcode 的 Signing & Capabilities 中设置开发团队和可用的 Bundle Identifier。开发机本地签名设置按平台保留。Rust 静态库由 Xcode 构建阶段生成。
+
+### Android
+
+在 macOS 或 Linux 上构建 Android 版。安装 SDK 和 Rust 目标后，在 `apps/mobile` 运行：
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+flutter build apk --debug --target-platform android-arm64,android-x64
+adb install build/app/outputs/flutter-apk/app-debug.apk
+```
+
+调试 APK 输出到 `build/app/outputs/flutter-apk/app-debug.apk`，安装时使用模拟器或已启用 USB 调试的真机。当前发布签名需要单独配置。Gradle 通过 NDK 构建 JNI，Rust 目标支持 arm64 与 x86_64。
+
+### 主屏幕小组件
+
+在系统主屏幕的小组件列表中添加 BiliMusic。两端显示当前曲名、歌手和播放状态，点按曲目信息进入「正在播放」。Android 小组件还可直接播放或暂停。
+
+iOS 使用 WidgetKit 扩展。真机签名时为 `Runner` 和 `NowPlayingWidget` 两个目标开通同一个 App Group，并将 Xcode 项目设置 `BILIMUSIC_WIDGET_APP_GROUP` 改为团队名下的组标识。项目默认值为 `group.cn.tzy.bilimusic`。更换应用 Bundle Identifier 时，扩展标识须使用相同前缀。
+
+Android 使用 `AppWidgetProvider` 与 `RemoteViews`。播放和暂停按钮调用应用的原生媒体前台服务，延续设备上保存的播放队列。
+
+### 修改 Pigeon 接口
+
+在 `apps/mobile` 重新运行以下命令，同时提交 Dart、Swift 和 Kotlin 的生成文件。
+
+```sh
+dart run pigeon --input pigeons/mobile_api.dart
+```
+
+默认以访客访问 B 站内容。在「设置 → 哔哩哔哩账号」可以扫码登录或退出，音源访问以 B 站返回的账号权限为准。登录后，可在音乐库访问 B 站收藏夹、稍后再看和站内历史。iOS 使用 Keychain 保存会话，Android 使用 Keystore 保护本机加密会话。

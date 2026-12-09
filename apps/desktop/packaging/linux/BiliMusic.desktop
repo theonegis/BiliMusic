@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=BiliMusic
+Comment=Play audio from Bilibili and local files
+Comment[zh_CN]=播放哔哩哔哩音频和本地音乐
+Exec=bilimusic-desktop
+Icon=BiliMusic
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=BiliMusic

@@ -1,0 +1,458 @@
+part of 'mobile_pages.dart';
+
+class _AccountSettings extends StatefulWidget {
+  const _AccountSettings(this.controller);
+
+  final MusicController controller;
+
+  @override
+  State<_AccountSettings> createState() => _AccountSettingsState();
+}
+
+class _AccountSettingsState extends State<_AccountSettings> {
+  Json _account = const {};
+  String? _error;
+  bool _busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() => _request('auth_status');
+
+  Future<void> _request(String op) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final account = await widget.controller.accountRequest(op);
+      if (!mounted) return;
+      setState(() => _account = account);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = _accountError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _logIn() async {
+    await context.push<void>('/bilibili-login');
+    if (mounted) await _refresh();
+  }
+
+  Future<void> _logOut() async {
+    if (!await _confirm(context, '退出哔哩哔哩登录？') || !mounted) return;
+    await _request('auth_logout');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = object(_account['account']);
+    final loggedIn = _account['status'] == 'logged_in';
+    final expired = _account['status'] == 'expired';
+    final name = profile['name'] as String?;
+    return SurfacePanel(
+      child: Column(
+        children: [
+          if (loggedIn) ...[
+            _LibraryTile(
+              icon: Icons.person_rounded,
+              title: name == null || name.isEmpty ? '已登录' : name,
+              subtitle: _account['persistent'] == true
+                  ? '已登录哔哩哔哩'
+                  : '已登录 · 本次打开期间有效',
+            ),
+            const _TrackDivider(),
+            _LibraryTile(
+              icon: Icons.logout_rounded,
+              title: '退出登录',
+              onTap: _busy ? null : _logOut,
+            ),
+          ] else
+            _LibraryTile(
+              icon: Icons.qr_code_2_rounded,
+              title: _busy ? '正在读取账号状态' : '扫码登录',
+              subtitle: expired ? '登录已过期，请重新扫码' : '访客可继续收听公开音源',
+              onTap: _busy ? null : _logIn,
+            ),
+          if (_error case final error?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: _ErrorPanel(error, retry: _refresh),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+String _accountError(Object error) =>
+    error is MusicServiceException ? error.message : '暂时无法连接账号服务，请稍后再试';
+
+enum _LoginPhase { loading, waiting, scanned, reconnecting, expired, failed }
+
+class BilibiliLoginPage extends StatefulWidget {
+  const BilibiliLoginPage(this.controller, {super.key});
+
+  final MusicController controller;
+
+  @override
+  State<BilibiliLoginPage> createState() => _BilibiliLoginPageState();
+}
+
+class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
+  static const _pollDelay = Duration(seconds: 2);
+  static final _binaryRow = RegExp(r'^[01]+$');
+
+  late final AppLifecycleListener _lifecycle;
+  _LoginPhase _phase = _LoginPhase.loading;
+  Timer? _nextPoll;
+  Timer? _expiration;
+  List<String> _modules = const [];
+  String? _attempt;
+  String? _error;
+  DateTime? _deadline;
+  var _foreground = true;
+  var _leaving = false;
+  var _generation = 0;
+  int? _pollingGeneration;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onStateChange: _lifecycleChanged);
+    unawaited(_start());
+  }
+
+  Future<void> _start() async {
+    _stopAttempt();
+    final generation = _generation;
+    setState(() {
+      _phase = _LoginPhase.loading;
+      _modules = const [];
+      _error = null;
+    });
+
+    try {
+      final response = await widget.controller.accountRequest('auth_start');
+      final attempt = response['attempt_id'] as String?;
+      if (!_matches(generation)) {
+        if (attempt != null) unawaited(_cancel(attempt));
+        return;
+      }
+      _attempt = attempt;
+      final expiresIn = response['expires_in'] as int?;
+      final modules = (response['modules'] as List?)
+          ?.whereType<String>()
+          .toList();
+      if (attempt == null ||
+          attempt.isEmpty ||
+          expiresIn == null ||
+          expiresIn <= 0 ||
+          modules == null ||
+          modules.length < 21 ||
+          modules.length > 177 ||
+          modules.length % 4 != 1 ||
+          modules.any(
+            (row) => row.length != modules.length || !_binaryRow.hasMatch(row),
+          )) {
+        throw const MusicServiceException('二维码响应无效，请重新获取');
+      }
+      final lifetime = Duration(seconds: expiresIn);
+      _deadline = DateTime.now().add(lifetime);
+      _expiration = Timer(lifetime, _expire);
+      setState(() {
+        _phase = _LoginPhase.waiting;
+        _modules = modules;
+      });
+      _schedulePoll();
+    } catch (error) {
+      if (!_matches(generation)) return;
+      _stopAttempt();
+      setState(() {
+        _phase = _LoginPhase.failed;
+        _error = _accountError(error);
+      });
+    }
+  }
+
+  bool _matches(int generation) =>
+      mounted && !_leaving && _generation == generation;
+
+  void _schedulePoll([Duration delay = _pollDelay]) {
+    _nextPoll?.cancel();
+    if (!_foreground || _leaving || _attempt == null) return;
+    _nextPoll = Timer(delay, () => unawaited(_poll()));
+  }
+
+  Future<void> _poll() async {
+    final attempt = _attempt;
+    final generation = _generation;
+    if (!_matches(generation) ||
+        !_foreground ||
+        attempt == null ||
+        _pollingGeneration == generation) {
+      return;
+    }
+    _pollingGeneration = generation;
+    try {
+      final response = await widget.controller.accountRequest(
+        'auth_poll',
+        attemptId: attempt,
+      );
+      if (!_matches(generation)) return;
+      switch (response['status']) {
+        case 'logged_in':
+          _finishLogin();
+        case 'expired':
+        case 'cancelled':
+          _expire();
+        case 'scanned':
+          setState(() => _phase = _LoginPhase.scanned);
+          _schedulePoll();
+        case 'waiting':
+          setState(() => _phase = _LoginPhase.waiting);
+          _schedulePoll();
+        default:
+          throw const MusicServiceException('扫码状态暂不可用');
+      }
+    } catch (_) {
+      if (!_matches(generation)) return;
+      setState(() => _phase = _LoginPhase.reconnecting);
+      _schedulePoll();
+    } finally {
+      if (_pollingGeneration == generation) _pollingGeneration = null;
+    }
+  }
+
+  void _finishLogin() {
+    _leaving = true;
+    _attempt = null;
+    _stopAttempt();
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/settings');
+    }
+  }
+
+  void _expire() {
+    if (!mounted || _leaving) return;
+    _stopAttempt();
+    setState(() {
+      _modules = const [];
+      _phase = _LoginPhase.expired;
+    });
+  }
+
+  void _lifecycleChanged(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
+      _nextPoll?.cancel();
+    } else if (_deadline case final deadline?) {
+      if (!DateTime.now().isBefore(deadline)) {
+        _expire();
+      } else {
+        _schedulePoll(Duration.zero);
+      }
+    }
+  }
+
+  Future<void> _cancel(String attempt) async {
+    try {
+      await widget.controller.accountRequest('auth_cancel', attemptId: attempt);
+    } catch (_) {
+      // A failed cancel still invalidates all local poll results.
+    }
+  }
+
+  void _stopAttempt() {
+    _generation++;
+    _nextPoll?.cancel();
+    _expiration?.cancel();
+    _deadline = null;
+    final attempt = _attempt;
+    _attempt = null;
+    if (attempt != null) unawaited(_cancel(attempt));
+  }
+
+  void _leave() {
+    if (_leaving) return;
+    _leaving = true;
+    _stopAttempt();
+  }
+
+  @override
+  void dispose() {
+    _leave();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, icon) = switch (_phase) {
+      _LoginPhase.loading => ('正在获取二维码', Icons.qr_code_2_rounded),
+      _LoginPhase.waiting => ('等待扫码', Icons.qr_code_scanner_rounded),
+      _LoginPhase.scanned => ('已扫码，请在哔哩哔哩 App 确认', Icons.smartphone_rounded),
+      _LoginPhase.reconnecting => ('连接中断，正在重试', Icons.sync_rounded),
+      _LoginPhase.expired => ('二维码已过期', Icons.timer_off_outlined),
+      _LoginPhase.failed => (_error ?? '无法获取二维码', Icons.error_outline_rounded),
+    };
+    final retry = _phase == _LoginPhase.expired || _phase == _LoginPhase.failed;
+    return PopScope<void>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _leave();
+      },
+      child: _Atmosphere(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(
+            child: Column(
+              children: [
+                const _ModalHeader(title: '哔哩哔哩扫码登录', label: '返回'),
+                Expanded(
+                  child: ListView(
+                    padding: _pageInsets(context, top: 18),
+                    children: [
+                      SurfacePanel(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            children: [
+                              if (_modules.isNotEmpty)
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 236,
+                                  ),
+                                  child: AspectRatio(
+                                    aspectRatio: 1,
+                                    child: Semantics(
+                                      container: true,
+                                      image: true,
+                                      label: '哔哩哔哩登录二维码',
+                                      child: CustomPaint(
+                                        painter: _QrPainter(
+                                          _modules,
+                                          MediaQuery.devicePixelRatioOf(
+                                            context,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 24,
+                                  ),
+                                  child: _phase == _LoginPhase.loading
+                                      ? const CircularProgressIndicator()
+                                      : Icon(
+                                          icon,
+                                          size: 42,
+                                          color: _colors(context).primary,
+                                        ),
+                                ),
+                              const SizedBox(height: 15),
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  label,
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                              ),
+                              if (retry) ...[
+                                const SizedBox(height: 15),
+                                FilledButton(
+                                  onPressed: _start,
+                                  child: const Text('重新获取二维码'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        '使用哔哩哔哩 App 的「扫一扫」扫描二维码。同一台手机上可先截图，再从扫一扫的相册选择截图。',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: _colors(context).onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Center(
+                        child: TextButton(
+                          onPressed: () {
+                            _leave();
+                            if (context.canPop()) {
+                              context.pop();
+                            } else {
+                              context.go('/settings');
+                            }
+                          },
+                          child: const Text('取消登录'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QrPainter extends CustomPainter {
+  const _QrPainter(this.modules, this.pixelRatio);
+
+  final List<String> modules;
+  final double pixelRatio;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    final cells = modules.length;
+    final unit =
+        (size.shortestSide * pixelRatio / (cells + 8)).floor() / pixelRatio;
+    final origin = Offset(
+      ((size.width - cells * unit) * pixelRatio / 2).round() / pixelRatio,
+      ((size.height - cells * unit) * pixelRatio / 2).round() / pixelRatio,
+    );
+    final dark = Paint()
+      ..color = const Color(0xff051319)
+      ..isAntiAlias = false;
+    for (var y = 0; y < cells; y++) {
+      final row = modules[y];
+      for (var x = 0; x < cells; x++) {
+        if (row.codeUnitAt(x) == 0x31) {
+          canvas.drawRect(
+            Rect.fromLTWH(
+              origin.dx + unit * x,
+              origin.dy + unit * y,
+              unit,
+              unit,
+            ),
+            dark,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _QrPainter oldDelegate) =>
+      oldDelegate.modules != modules || oldDelegate.pixelRatio != pixelRatio;
+}

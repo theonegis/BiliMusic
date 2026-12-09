@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.22)
+project(bilimusic_jni C)
+set(mobile "${CMAKE_CURRENT_SOURCE_DIR}/../../../../..")
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+  set(rust_target "aarch64-linux-android")
+elseif(ANDROID_ABI STREQUAL "x86_64")
+  set(rust_target "x86_64-linux-android")
+else()
+  message(FATAL_ERROR "Unsupported BiliMusic ABI: ${ANDROID_ABI}")
+endif()
+
+add_library(bilimusic_rust STATIC IMPORTED)
+set_target_properties(bilimusic_rust PROPERTIES
+  IMPORTED_LOCATION "${BILIMUSIC_RUST_TARGET_DIR}/${rust_target}/release/libbilimusic_mobile_bridge.a")
+add_library(bilimusic_jni SHARED bridge.c)
+target_include_directories(bilimusic_jni PRIVATE "${mobile}/rust")
+target_link_libraries(bilimusic_jni PRIVATE bilimusic_rust log android dl m)

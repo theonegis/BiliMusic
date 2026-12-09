@@ -1,0 +1,2251 @@
+use super::*;
+use crate::model::{QueueEntry, Video, format_time};
+use crate::remote_library::Source;
+use gpui::{
+    Animation, AnimationExt, AnyElement, Bounds, BoxShadow, ClickEvent, Corner, Div, ElementId,
+    FontWeight, Hsla, ImageSource, ObjectFit, Pixels, Resource, SharedString, StyledImage, canvas,
+    div, fill, img, linear_color_stop, linear_gradient, point, relative, rgb,
+};
+use gpui_component::{
+    ActiveTheme, Disableable, Icon, Selectable, Sizable, Size,
+    button::{Button, ButtonCustomVariant, ButtonVariants},
+    input::Input,
+    menu::{DropdownMenu, PopupMenuItem},
+    slider::Slider,
+};
+
+const CARD_GUTTER: Pixels = px(17.);
+const SECTION_GAP: Pixels = px(16.);
+const ROW_COVER: f32 = 40.;
+
+#[derive(Clone, Copy)]
+struct Palette {
+    base: Hsla,
+    paper: Hsla,
+    ink: Hsla,
+    muted: Hsla,
+    teal: Hsla,
+    tint: Hsla,
+    edge: Hsla,
+    water: Hsla,
+    mint: Hsla,
+    dock: Hsla,
+    shadow: Hsla,
+}
+
+impl Palette {
+    fn new(dark: bool) -> Self {
+        let colors = if dark {
+            [
+                0x112830, 0x19333d, 0xe7f6f4, 0xabc5cb, 0x85e6d7, 0x214c50, 0x36565d, 0x213f57,
+                0x1a3e3b, 0x162f36, 0x020e18,
+            ]
+        } else {
+            [
+                0xeaf5f5, 0xf8fcfd, 0x15383e, 0x496870, 0x0c666e, 0xd4efea, 0xcbdfdf, 0xd9eaf3,
+                0xd9eee6, 0xf4faf9, 0x335b62,
+            ]
+        }
+        .map(|value| Hsla::from(rgb(value)));
+        Self {
+            base: colors[0],
+            paper: colors[1],
+            ink: colors[2],
+            muted: colors[3],
+            teal: colors[4],
+            tint: colors[5],
+            edge: colors[6],
+            water: colors[7],
+            mint: colors[8],
+            dock: colors[9],
+            shadow: colors[10].opacity(if dark { 0.28 } else { 0.075 }),
+        }
+    }
+
+    fn panel(self) -> Div {
+        column()
+            .rounded(px(18.))
+            .border_1()
+            .border_color(self.edge.opacity(0.9))
+            .shadow(vec![BoxShadow {
+                color: self.shadow,
+                offset: point(px(0.), px(5.)),
+                blur_radius: px(14.),
+                spread_radius: px(0.),
+            }])
+            .bg(self.paper)
+    }
+
+    fn divider(self) -> Hsla {
+        self.edge.opacity(0.58)
+    }
+
+    fn chrome(self) -> gpui::Background {
+        linear_gradient(
+            116.,
+            linear_color_stop(self.dock.opacity(0.83), 0.),
+            linear_color_stop(self.dock.opacity(0.68), 1.),
+        )
+    }
+
+    fn caption(self) -> gpui::Background {
+        linear_gradient(
+            98.,
+            linear_color_stop(self.tint, 0.),
+            linear_color_stop(self.dock, 1.),
+        )
+    }
+}
+
+pub(crate) fn apply_component_theme(dark: bool, cx: &mut App) {
+    let color = Palette::new(dark);
+    let theme = Theme::global_mut(cx);
+    theme.background = color.paper;
+    theme.foreground = color.ink;
+    theme.muted_foreground = color.muted;
+    theme.border = color.edge;
+    theme.input = color.edge;
+    theme.ring = color.teal;
+    theme.selection = color.tint;
+    theme.caret = color.teal;
+    theme.title_bar = color.dock;
+    theme.title_bar_border = color.edge;
+    theme.primary = color.teal;
+    theme.primary_foreground = if dark {
+        color.base
+    } else {
+        rgb(0xffffff).into()
+    };
+    theme.primary_hover = if dark {
+        rgb(0xaefbee).into()
+    } else {
+        rgb(0x087977).into()
+    };
+    theme.primary_active = theme.primary_hover;
+    theme.accent = color.tint;
+    theme.accent_foreground = color.teal;
+    theme.list = color.paper;
+    theme.list_hover = color.tint.opacity(0.46);
+    theme.list_active = color.tint;
+    theme.list_active_border = color.divider();
+    theme.secondary = color.tint;
+    theme.secondary_hover = color.tint;
+    theme.secondary_active = color.tint;
+    theme.secondary_foreground = color.teal;
+    theme.popover = color.paper;
+    theme.popover_foreground = color.ink;
+    theme.slider_bar = color.teal.opacity(if dark { 0.65 } else { 0.72 });
+    theme.slider_thumb = color.teal;
+    theme.radius = px(11.);
+}
+
+fn row() -> Div {
+    div().flex().items_center()
+}
+fn column() -> Div {
+    div().flex().flex_col()
+}
+fn ico(path: &'static str) -> Icon {
+    Icon::default().path(path).with_size(Size::Medium)
+}
+fn label(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id).label(label).small().ghost().rounded(px(8.))
+}
+fn control(
+    id: impl Into<ElementId>,
+    path: &'static str,
+    tooltip: impl Into<SharedString>,
+) -> Button {
+    Button::new(id)
+        .icon(ico(path))
+        .tooltip(tooltip)
+        .ghost()
+        .compact()
+        .with_size(px(32.))
+        .rounded(px(9.))
+}
+fn muted(text: impl Into<SharedString>, palette: Palette) -> Div {
+    div()
+        .text_size(px(12.))
+        .text_color(palette.muted)
+        .child(text.into())
+}
+fn heading(text: impl Into<SharedString>) -> Div {
+    div()
+        .line_clamp(1)
+        .text_ellipsis()
+        .text_size(px(17.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
+fn login_qr_view(code: Arc<crate::login_qr::LoginQr>) -> impl IntoElement {
+    const QUIET_MODULES: usize = 4;
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            window.paint_quad(fill(bounds, rgb(0xffffff)));
+            let scale = window.scale_factor();
+            let tile = f32::from(bounds.size.width) * scale;
+            let total_modules = (code.width + 2 * QUIET_MODULES) as f32;
+            let exact_pitch = tile / total_modules;
+            let pitch = if exact_pitch >= 1. {
+                exact_pitch.floor()
+            } else {
+                exact_pitch
+            };
+            let offset =
+                ((tile - pitch * total_modules) / 2.).floor() + QUIET_MODULES as f32 * pitch;
+            let origin = point(
+                px(((f32::from(bounds.origin.x) * scale).round() + offset) / scale),
+                px(((f32::from(bounds.origin.y) * scale).round() + offset) / scale),
+            );
+            let module = px(pitch / scale);
+            for &(x, y, length) in &code.runs {
+                let rect = Bounds::new(
+                    origin + point(module * x as f32, module * y as f32),
+                    size(module * length as f32, module),
+                );
+                window.paint_quad(fill(rect, rgb(0x000000)));
+            }
+        },
+    )
+    .size(px(208.))
+    .flex_shrink_0()
+}
+
+fn track_labels(title: &str, artist: &str, color: Palette) -> Div {
+    column()
+        .flex_1()
+        .min_w_0()
+        .gap(px(1.))
+        .child(
+            div()
+                .line_clamp(1)
+                .text_ellipsis()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.to_owned()),
+        )
+        .child(
+            muted(artist.to_owned(), color)
+                .line_clamp(1)
+                .text_ellipsis(),
+        )
+}
+
+fn timestamp(milliseconds: i64, color: Palette) -> Div {
+    muted(format_time(milliseconds), color)
+        .w(px(47.))
+        .flex_shrink_0()
+        .truncate()
+        .text_right()
+}
+
+fn artwork(path: impl Into<SharedString>) -> gpui::Img {
+    // GPUI also recognises a bare filename as an HTTP URI. Select the asset
+    // provider explicitly for both bundled art and validated Bilibili covers.
+    img(ImageSource::Resource(Resource::Embedded(path.into())))
+}
+
+fn cover(url: &str, identity: &str, size_px: f32, color: Palette) -> AnyElement {
+    let variant = identity.bytes().fold(0_u8, u8::wrapping_add) % 3;
+    let wash = match variant {
+        0 => color.mint,
+        1 => color.water,
+        _ => color.tint,
+    };
+    let fallback = move || {
+        row()
+            .size_full()
+            .rounded(px(9.))
+            .justify_center()
+            .bg(linear_gradient(
+                139.,
+                linear_color_stop(wash, 0.),
+                linear_color_stop(color.tint, 1.),
+            ))
+            .text_color(color.teal)
+            .child(ico("bili/music.svg"))
+            .into_any_element()
+    };
+    let element = div()
+        .size(px(size_px))
+        .flex_shrink_0()
+        .rounded(px(9.))
+        .overflow_hidden();
+    if let Some(path) = assets::cover_path(url) {
+        element
+            .child(
+                artwork(path)
+                    .size_full()
+                    .rounded(px(9.))
+                    .object_fit(ObjectFit::Cover)
+                    .with_fallback(fallback)
+                    .with_loading(fallback),
+            )
+            .into_any_element()
+    } else {
+        element.child(fallback()).into_any_element()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TrackContext {
+    Normal,
+    History,
+    Playlist { id: i64, index: usize, len: usize },
+}
+
+impl Player {
+    pub(super) fn view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let dark = cx.theme().mode == ThemeMode::Dark;
+        let color = Palette::new(dark);
+        let viewport = window.viewport_size();
+        let wide = viewport.width >= px(1000.);
+        let short = viewport.height < px(670.);
+        let gutter = px(if wide { 28. } else { 20. });
+        let uses_system_caption = cfg!(target_os = "linux")
+            && matches!(window.window_decorations(), gpui::Decorations::Server);
+        let queue_visible = if wide {
+            self.queue_open
+        } else {
+            self.narrow_queue_open
+        };
+        let compact_queue = queue_visible && !wide;
+        let page_title = match self.page {
+            Page::Discover => "发现",
+            Page::Search => "搜索",
+            Page::Library => "音乐库",
+            Page::Settings => "设置",
+        };
+        let page_content = (!compact_queue).then(|| {
+            let (content, scroll) = match self.page {
+                Page::Discover => (self.discover(color, short, cx), &self.discover_scroll),
+                Page::Search => {
+                    let scroll = if matches!(self.lookup, Some(Lookup::Detail { .. })) {
+                        &self.detail_scroll
+                    } else {
+                        &self.result_scroll
+                    };
+                    (self.search_page(color, cx), scroll)
+                }
+                Page::Library => (self.library(color, cx), &self.library_scroll),
+                Page::Settings => (self.settings(color, cx), &self.settings_scroll),
+            };
+            column()
+                .id(page_title)
+                .track_scroll(scroll)
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .overflow_y_scroll()
+                .child(content)
+        });
+        column()
+            .size_full()
+            .text_color(color.ink)
+            .text_size(px(14.))
+            // Chrome gets its colour from this opaque in-app surface.
+            .bg(linear_gradient(
+                120.,
+                linear_color_stop(color.water, 0.),
+                linear_color_stop(color.base, 0.84),
+            ))
+            .on_action(cx.listener(|this, _: &OpenFile, _, cx| this.pick_files(cx)))
+            .on_action(cx.listener(|this, _: &ToggleMini, window, cx| this.switch_mini(window, cx)))
+            .on_action(cx.listener(|this, _: &ImportLyrics, _, cx| this.import_lyrics(cx)))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.search_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }))
+            .when(!uses_system_caption, |view| {
+                let brand = row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(8.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(
+                        row()
+                            .justify_center()
+                            .size(px(23.))
+                            .flex_shrink_0()
+                            .rounded(px(7.))
+                            .bg(color.tint)
+                            .border_1()
+                            .border_color(color.edge)
+                            .text_color(color.teal)
+                            .child(ico("bili/brand.svg")),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child("BiliMusic"));
+                view.child(chrome::title_bar(brand, color.caption(), window, cx))
+            })
+            .child(
+                column()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .px(gutter)
+                    .pt(px(21.))
+                    .pb(px(20.))
+                    .gap(px(14.))
+                    .child(div().absolute().inset_0().bg(linear_gradient(
+                        195.,
+                        linear_color_stop(color.tint.opacity(0.7), 0.),
+                        linear_color_stop(color.tint.opacity(0.), 0.79),
+                    )))
+                    .child(
+                        row()
+                            .justify_between()
+                            .min_h(px(40.))
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .text_size(px(28.))
+                                    .line_height(px(36.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(page_title),
+                            )
+                            .child(
+                                row()
+                                    .p(px(4.))
+                                    .gap(px(3.))
+                                    .rounded(px(12.))
+                                    .bg(color.paper.opacity(0.83))
+                                    .border_1()
+                                    .border_color(color.edge.opacity(0.82))
+                                    .children(
+                                        [
+                                            (
+                                                "discover",
+                                                "发现",
+                                                "bili/discover.svg",
+                                                Page::Discover,
+                                            ),
+                                            (
+                                                "library",
+                                                "音乐库",
+                                                "bili/library.svg",
+                                                Page::Library,
+                                            ),
+                                            (
+                                                "settings",
+                                                "设置",
+                                                "icons/settings-2.svg",
+                                                Page::Settings,
+                                            ),
+                                        ]
+                                        .map(
+                                            |(id, text, path, page)| {
+                                                label(id, text)
+                                                    .icon(ico(path))
+                                                    .selected(self.page == page)
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        if this.page != page {
+                                                            this.remote.reset(None);
+                                                        }
+                                                        this.page = page;
+                                                        this.narrow_queue_open = false;
+                                                        this.error = None;
+                                                        if page == Page::Settings {
+                                                            this.login
+                                                                .refresh(&this.engine, &this.tx);
+                                                        }
+                                                        cx.notify();
+                                                    }))
+                                            },
+                                        ),
+                                    ),
+                            ),
+                    )
+                    .child(self.search_bar(color, cx))
+                    .when_some(self.error.as_ref(), |this, message| {
+                        this.child(self.error_bar(message, color, cx))
+                    })
+                    .child(
+                        row()
+                            .flex_1()
+                            .min_h_0()
+                            .items_start()
+                            .gap(SECTION_GAP)
+                            .relative()
+                            .when_some(page_content, |this, content| this.child(content))
+                            .when(queue_visible, |this| {
+                                this.child(self.queue(color, wide, cx))
+                            }),
+                    ),
+            )
+            .child(self.dock(color, wide, gutter, queue_visible, cx))
+    }
+
+    fn search_bar(&self, color: Palette, cx: &mut Context<Self>) -> Div {
+        row()
+            .w_full()
+            .h(px(46.))
+            .flex_shrink_0()
+            .gap(px(11.))
+            .px(px(10.))
+            .pl(px(14.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(color.edge)
+            .bg(color.paper)
+            .child(ico("icons/search.svg").text_color(color.teal))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.search_input)
+                        .appearance(false)
+                        .cleanable(true),
+                ),
+            )
+            .child(
+                Button::new("search-submit")
+                    .primary()
+                    .small()
+                    .w(px(65.))
+                    .label("搜索")
+                    .on_click(cx.listener(|this, _, window, cx| this.submit_search(window, cx))),
+            )
+    }
+
+    fn error_bar(&self, message: &str, color: Palette, cx: &mut Context<Self>) -> Div {
+        row()
+            .justify_between()
+            .px(px(12.))
+            .py(px(4.))
+            .gap(px(6.))
+            .border_1()
+            .border_color(color.edge)
+            .rounded(px(10.))
+            .bg(color.paper)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(color.ink)
+                    .child(message.to_owned()),
+            )
+            .when(self.error_is_playback, |this| {
+                this.child(
+                    label("retry-play", "重试")
+                        .on_click(cx.listener(|this, _, _, cx| this.start_playback(cx))),
+                )
+            })
+            .child(
+                control("dismiss-error", "icons/close.svg", "关闭提示").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    },
+                )),
+            )
+    }
+
+    fn discover(&self, color: Palette, short: bool, cx: &mut Context<Self>) -> AnyElement {
+        let last = self
+            .snapshot
+            .current()
+            .map(|entry| &entry.track)
+            .or_else(|| self.snapshot.queue.first().map(|entry| &entry.track))
+            .or_else(|| self.snapshot.history.first());
+        let title = last
+            .map_or("搜索并开始收听", |track| track.title.as_str())
+            .to_owned();
+        let details = last.map_or(
+            "输入歌曲名称、BV 号或 B 站视频链接。".to_owned(),
+            |track| {
+                if self.position > 0 {
+                    format!("{} · {}", track.artist, format_time(self.position))
+                } else {
+                    track.artist.clone()
+                }
+            },
+        );
+        let play_button = if self.wants_play && self.play_state != Playback::Failed {
+            "暂停"
+        } else {
+            "继续播放"
+        };
+        let media_path = last
+            .and_then(|track| assets::cover_path(&track.cover_url))
+            .unwrap_or_else(|| "coast.jpg".into());
+        let fallback = || {
+            artwork("coast.jpg")
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element()
+        };
+        let wash: Hsla = rgb(0x143740).into();
+        let light: Hsla = rgb(0xcaf7e9).into();
+        let heading_color: Hsla = rgb(0xf0fbf9).into();
+        let hero_button = ButtonCustomVariant::new(cx)
+            .color(light)
+            .foreground(wash)
+            .hover(rgb(0xe8fff6).into())
+            .active(rgb(0xb4e8d8).into());
+        column()
+            .gap(SECTION_GAP)
+            .child(
+                color
+                    .panel()
+                    .h(px(if short { 145. } else { 210. }))
+                    .overflow_hidden()
+                    .child(
+                        row()
+                            .h_full()
+                            .relative()
+                            .rounded(px(17.))
+                            .bg(wash)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(7.))
+                                    .bottom(px(7.))
+                                    .right(px(7.))
+                                    .w(relative(0.79))
+                                    .overflow_hidden()
+                                    .child(
+                                        artwork(media_path)
+                                            .size_full()
+                                            .object_fit(ObjectFit::Cover)
+                                            .with_loading(fallback)
+                                            .with_fallback(fallback),
+                                    )
+                                    .child(div().absolute().inset_0().bg(linear_gradient(
+                                        90.,
+                                        linear_color_stop(wash, 0.02),
+                                        linear_color_stop(wash.opacity(0.08), 0.77),
+                                    ))),
+                            )
+                            .child(
+                                column()
+                                    .w(relative(0.61))
+                                    .min_w_0()
+                                    .justify_center()
+                                    .items_start()
+                                    .px(px(25.))
+                                    .gap(px(if short { 5. } else { 8. }))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(light)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(if last.is_some() {
+                                                "继续收听"
+                                            } else {
+                                                "B 站音乐"
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .text_size(px(if short { 27. } else { 35. }))
+                                            .text_color(heading_color)
+                                            .font_weight(FontWeight::BOLD)
+                                            .line_clamp(1)
+                                            .text_ellipsis()
+                                            .child(title),
+                                    )
+                                    .child(
+                                        muted(details, color)
+                                            .text_color(heading_color.opacity(0.79))
+                                            .w_full()
+                                            .line_clamp(1)
+                                            .text_ellipsis(),
+                                    )
+                                    .child(if let Some(track) = last.cloned() {
+                                        Button::new("resume")
+                                            .custom(hero_button)
+                                            .small()
+                                            .rounded(px(8.))
+                                            .label(play_button)
+                                            .icon(ico(if self.wants_play {
+                                                "bili/pause.svg"
+                                            } else {
+                                                "bili/play.svg"
+                                            }))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                if !this.snapshot.queue.is_empty() {
+                                                    this.toggle_playback(window, cx);
+                                                } else {
+                                                    this.play_tracks(
+                                                        vec![track.clone()],
+                                                        0,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            }))
+                                    } else {
+                                        Button::new("focus-search")
+                                            .custom(hero_button)
+                                            .small()
+                                            .rounded(px(8.))
+                                            .label("搜索音乐")
+                                            .icon(ico("icons/search.svg"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.search_input.update(cx, |state, cx| {
+                                                    state.focus(window, cx)
+                                                });
+                                            }))
+                                    }),
+                            ),
+                    ),
+            )
+            .child(
+                color
+                    .panel()
+                    .p(CARD_GUTTER)
+                    .gap(px(3.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .px(px(6.))
+                            .min_h(px(31.))
+                            .child(heading("最近播放"))
+                            .when(!self.snapshot.history.is_empty(), |bar| {
+                                bar.child(label("show-history", "查看全部").on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.page = Page::Library;
+                                        this.selected_list = None;
+                                        cx.notify();
+                                    },
+                                )))
+                            }),
+                    )
+                    .when(self.snapshot.history.is_empty(), |card| {
+                        card.child(
+                            muted("播放过的曲目会显示在这里。", color)
+                                .px(px(4.))
+                                .py(px(15.)),
+                        )
+                    })
+                    .children(self.snapshot.history.iter().take(5).enumerate().map(
+                        |(index, track)| {
+                            self.track_row(
+                                "discover",
+                                index,
+                                track,
+                                TrackContext::History,
+                                false,
+                                color,
+                                cx,
+                            )
+                        },
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn search_page(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let can_return =
+            matches!(self.lookup, Some(Lookup::Detail { .. })) && self.results.is_some();
+        let section = color
+            .panel()
+            .p(CARD_GUTTER)
+            .gap(px(7.))
+            .when(can_return, |card| {
+                card.child(
+                    row().child(
+                        label("return-results", "返回搜索结果")
+                            .on_click(cx.listener(|this, _, _, cx| this.show_results(cx))),
+                    ),
+                )
+            });
+        if self.search_loading {
+            return section
+                .child(muted("正在获取内容…", color).p(px(12.)))
+                .into_any_element();
+        }
+        if let Some(error) = &self.search_error {
+            let lookup = self.lookup.clone();
+            return section
+                .child(div().p(px(10.)).child(error.clone()))
+                .when_some(lookup, |card, lookup| {
+                    card.child(row().child(label("retry-lookup", "重试").on_click(
+                        cx.listener(move |this, _, _, cx| this.start_lookup(lookup.clone(), cx)),
+                    )))
+                })
+                .into_any_element();
+        }
+        if let Some(detail) = &self.detail {
+            let tracks = detail.tracks.clone();
+            let index = detail.selected_index;
+            let selected = detail.tracks.get(index).or_else(|| detail.tracks.first());
+            return section
+                .child(
+                    row()
+                        .gap(px(13.))
+                        .p(px(12.))
+                        .rounded(px(11.))
+                        .bg(linear_gradient(
+                            114.,
+                            linear_color_stop(color.tint, 0.),
+                            linear_color_stop(color.paper, 0.87),
+                        ))
+                        .when_some(selected, |header, track| {
+                            let info = format!("{} · {} 个分 P", track.artist, detail.tracks.len());
+                            header
+                                .child(cover(&track.cover_url, &track.title, 58., color))
+                                .child(track_labels(&track.title, &info, color))
+                        })
+                        .child(
+                            Button::new("play-all-parts")
+                                .small()
+                                .primary()
+                                .label("从所选分 P 播放")
+                                .disabled(tracks.is_empty())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.play_tracks(tracks.clone(), index, window, cx)
+                                })),
+                        ),
+                )
+                .child(heading("视频分 P").px(px(6.)).pt(px(6.)))
+                .children(detail.tracks.iter().enumerate().map(|(i, track)| {
+                    self.track_row(
+                        "parts",
+                        i,
+                        track,
+                        TrackContext::Normal,
+                        i == detail.selected_index,
+                        color,
+                        cx,
+                    )
+                }))
+                .into_any_element();
+        }
+        let Some(results) = &self.results else {
+            return section
+                .child(muted("输入关键词、BV 号或视频链接。", color).p(px(10.)))
+                .into_any_element();
+        };
+        let term = self.query.clone();
+        let previous = term.clone();
+        let current = self.search_page;
+        section
+            .child(
+                row()
+                    .justify_between()
+                    .child(heading(format!("搜索结果 · {term}")).min_w_0().flex_1()),
+            )
+            .when(results.videos.is_empty(), |card| {
+                card.child(muted("没有找到匹配的内容。", color).p(px(10.)))
+            })
+            .children(
+                results
+                    .videos
+                    .iter()
+                    .enumerate()
+                    .map(|(i, video)| self.video_row(i, video, color, cx)),
+            )
+            .child(
+                row()
+                    .justify_end()
+                    .gap(px(5.))
+                    .child(
+                        label("prev-results", "上一页")
+                            .disabled(current <= 1)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.start_lookup(
+                                    Lookup::Search {
+                                        term: previous.clone(),
+                                        page: current.saturating_sub(1).max(1),
+                                    },
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(muted(format!("第 {current} 页"), color))
+                    .child(
+                        label("next-results", "下一页")
+                            .disabled(!results.has_more)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.start_lookup(
+                                    Lookup::Search {
+                                        term: term.clone(),
+                                        page: current + 1,
+                                    },
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn video_row(
+        &self,
+        index: usize,
+        video: &Video,
+        color: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let input = video.bvid.clone();
+        let play_input = input.clone();
+        row()
+            .h(px(56.))
+            .gap(px(11.))
+            .px(px(6.))
+            .border_b_1()
+            .border_color(color.divider())
+            .child(cover(&video.cover_url, &video.title, ROW_COVER, color))
+            .child(track_labels(&video.title, &video.artist, color))
+            .child(timestamp(video.duration_ms, color))
+            .child(label(("detail-video", index), "分 P").on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.start_lookup(
+                        Lookup::Detail {
+                            input: input.clone(),
+                            play: false,
+                        },
+                        cx,
+                    );
+                },
+            )))
+            .child(
+                control(("play-video", index), "bili/play.svg", "播放").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.start_lookup(
+                            Lookup::Detail {
+                                input: play_input.clone(),
+                                play: true,
+                            },
+                            cx,
+                        );
+                    },
+                )),
+            )
+            .into_any_element()
+    }
+
+    fn library(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        column()
+            .gap(SECTION_GAP)
+            .child(
+                color.panel().p(CARD_GUTTER).child(
+                    row()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .child(
+                            label("library-local", "本机")
+                                .selected(self.remote.source.is_none())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.choose_remote_source(None, cx);
+                                })),
+                        )
+                        .children(Source::ALL.into_iter().enumerate().map(|(index, source)| {
+                            label(("library-source", index), source.title())
+                                .selected(self.remote.source == Some(source))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.choose_remote_source(Some(source), cx);
+                                }))
+                        })),
+                ),
+            )
+            .child(match self.remote.source {
+                Some(source) => self.remote_library(source, color, cx).into_any_element(),
+                None => self.local_library(color, cx),
+            })
+            .into_any_element()
+    }
+
+    fn remote_library(&self, source: Source, color: Palette, cx: &mut Context<Self>) -> Div {
+        let state = &self.remote;
+        color
+            .panel()
+            .p(CARD_GUTTER)
+            .gap(px(8.))
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(
+                        heading(
+                            state
+                                .folder
+                                .as_ref()
+                                .map_or(source.title(), |folder| &folder.title)
+                                .to_owned(),
+                        )
+                        .min_w_0()
+                        .flex_1()
+                        .truncate(),
+                    )
+                    .when(state.folder.is_some(), |bar| {
+                        bar.child(label("remote-back", "返回收藏夹").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.choose_remote_source(Some(Source::Favorites), cx);
+                            },
+                        )))
+                        .child(
+                            label("remote-append", "整夹加入队列")
+                                .primary()
+                                .disabled(
+                                    state.busy
+                                        || !state.loaded
+                                        || state.listing.items.is_empty() && !state.has_more(),
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.append_remote_folder(cx)),
+                                ),
+                        )
+                    }),
+            )
+            .when_some(state.error.as_ref(), |view, error| {
+                view.child(
+                    row()
+                        .gap(px(8.))
+                        .child(muted(error.message.clone(), color).flex_1().min_w_0())
+                        .when(error.code == "account_required", |bar| {
+                            bar.child(label("remote-retry-account", "重试").on_click(
+                                cx.listener(|this, _, _, cx| this.load_remote(false, cx)),
+                            ))
+                            .child(
+                                label("remote-login", "账号设置")
+                                    .primary()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.remote.reset(None);
+                                        this.page = Page::Settings;
+                                        this.login.refresh(&this.engine, &this.tx);
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .when(error.code != "account_required" && !state.loaded, |bar| {
+                            bar.child(label("remote-retry", "重试").on_click(
+                                cx.listener(|this, _, _, cx| this.load_remote(false, cx)),
+                            ))
+                        }),
+                )
+            })
+            .when_some(state.message.as_ref(), |view, message| {
+                view.child(muted(message.clone(), color))
+            })
+            .when(
+                state.loaded && state.listing.folders.is_empty() && state.listing.items.is_empty(),
+                |view| view.child(muted("此列表暂无可播放的视频。", color).py(px(12.))),
+            )
+            .when(state.listing.truncated, |view| {
+                view.child(muted("哔哩哔哩只返回了部分稍后再看条目。", color))
+            })
+            .children(
+                state
+                    .listing
+                    .folders
+                    .iter()
+                    .enumerate()
+                    .map(|(index, folder)| {
+                        let open = folder.clone();
+                        row()
+                            .min_w_0()
+                            .gap(px(9.))
+                            .child(cover(
+                                &folder.cover_url,
+                                &format!("remote-folder-{}", folder.id),
+                                40.,
+                                color,
+                            ))
+                            .child(
+                                column()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().truncate().child(folder.title.clone()))
+                                    .child(muted(format!("{} 项", folder.count), color)),
+                            )
+                            .child(
+                                label(("remote-folder", index), "打开")
+                                    .disabled(state.busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_remote_folder(open.clone(), cx)
+                                    })),
+                            )
+                    }),
+            )
+            .children(state.listing.items.iter().enumerate().map(|(index, item)| {
+                let play = item.clone();
+                row()
+                    .min_w_0()
+                    .gap(px(9.))
+                    .child(cover(&item.cover_url, &item.bvid, 40., color))
+                    .child(
+                        column()
+                            .min_w_0()
+                            .flex_1()
+                            .child(div().truncate().child(item.title.clone()))
+                            .child(muted(item.artist.clone(), color).truncate()),
+                    )
+                    .when(item.duration_ms > 0, |row| {
+                        row.child(timestamp(item.duration_ms, color).flex_shrink_0())
+                    })
+                    .child(
+                        label(
+                            ("remote-item", index),
+                            if item.position_ms > 0 {
+                                "继续播放"
+                            } else {
+                                "播放"
+                            },
+                        )
+                        .flex_shrink_0()
+                        .disabled(state.busy)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.play_remote(play.clone(), cx)),
+                        ),
+                    )
+            }))
+            .when(state.busy, |view| {
+                view.child(muted("正在读取 B 站…", color))
+            })
+            .when(state.has_more(), |view| {
+                view.child(
+                    label("remote-load-more", "加载更多")
+                        .disabled(state.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.load_remote(true, cx))),
+                )
+            })
+    }
+
+    fn local_library(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let playlist = self
+            .selected_list
+            .and_then(|id| self.snapshot.playlists.iter().find(|list| list.id == id));
+        let tracks = playlist.map_or(self.snapshot.history.as_slice(), |list| {
+            list.tracks.as_slice()
+        });
+        let title = playlist.map_or("最近播放", |list| list.name.as_str());
+        let play_all = tracks.to_vec();
+        column()
+            .gap(SECTION_GAP)
+            .child(
+                color
+                    .panel()
+                    .p(CARD_GUTTER)
+                    .gap(px(10.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(heading("本机歌单"))
+                            .child(
+                                row()
+                                    .gap(px(5.))
+                                    .child(label("local-file", "打开本地音频").on_click(
+                                        cx.listener(|this, _, _, cx| this.pick_files(cx)),
+                                    ))
+                                    .child(
+                                        Button::new("new-list")
+                                            .small()
+                                            .primary()
+                                            .label("新建歌单")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.edit_playlist_name(
+                                                    LibraryInput::Create,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .when(self.name_editor.is_some(), |this| {
+                        this.child(
+                            row()
+                                .gap(px(6.))
+                                .child(Input::new(&self.name_input).w(px(250.)).small())
+                                .child(label("save-list-name", "保存").primary().on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.save_playlist_name(window, cx)
+                                    }),
+                                ))
+                                .child(label("cancel-list-name", "取消").on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.name_editor = None;
+                                        cx.notify();
+                                    },
+                                ))),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("library-tabs")
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .overflow_x_scroll()
+                            .child(
+                                label("history-tab", "最近播放")
+                                    .selected(self.selected_list.is_none())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.selected_list = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .children(self.snapshot.playlists.iter().map(|list| {
+                                let id = list.id;
+                                label(
+                                    ("playlist", id as usize),
+                                    if id == 1 {
+                                        "喜欢".into()
+                                    } else {
+                                        list.name.clone()
+                                    },
+                                )
+                                .selected(self.selected_list == Some(id))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.selected_list = Some(id);
+                                        cx.notify();
+                                    },
+                                ))
+                            })),
+                    ),
+            )
+            .child(
+                color
+                    .panel()
+                    .p(CARD_GUTTER)
+                    .gap(px(5.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .gap(px(6.))
+                            .child(heading(title.to_owned()).min_w_0().flex_1())
+                            .child(
+                                row()
+                                    .flex_shrink_0()
+                                    .gap(px(3.))
+                                    .when_some(
+                                        self.selected_list.filter(|id| *id != 1),
+                                        |buttons, id| {
+                                            buttons
+                                                .child(label("rename-list", "重命名").on_click(
+                                                    cx.listener(move |this, _, window, cx| {
+                                                        this.edit_playlist_name(
+                                                            LibraryInput::Rename(id),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }),
+                                                ))
+                                                .child(label("delete-list", "删除").on_click(
+                                                    cx.listener(move |this, _, window, cx| {
+                                                        this.confirm_delete_list(id, window, cx);
+                                                    }),
+                                                ))
+                                        },
+                                    )
+                                    .when(
+                                        self.selected_list.is_none() && !tracks.is_empty(),
+                                        |buttons| {
+                                            buttons.child(label("clear-history", "清空").on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.command(json!({"op":"clear_history"}), cx);
+                                                }),
+                                            ))
+                                        },
+                                    )
+                                    .child(
+                                        label("play-library", "播放全部")
+                                            .primary()
+                                            .disabled(tracks.is_empty())
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.play_tracks(play_all.clone(), 0, window, cx);
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .when(tracks.is_empty(), |panel| {
+                        panel.child(muted("添加曲目后，它们会显示在这里。", color).py(px(16.)))
+                    })
+                    .children(tracks.iter().enumerate().map(|(index, track)| {
+                        self.track_row(
+                            "library",
+                            index,
+                            track,
+                            playlist.map_or(TrackContext::History, |list| TrackContext::Playlist {
+                                id: list.id,
+                                index,
+                                len: tracks.len(),
+                            }),
+                            false,
+                            color,
+                            cx,
+                        )
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn account_settings(&self, color: Palette, cx: &mut Context<Self>) -> Div {
+        use crate::login::{Flow, Session};
+
+        let signed_in = matches!(self.login.session, Session::SignedIn { .. });
+        let status = if self.login.checking {
+            "正在检查登录状态…".into()
+        } else {
+            match &self.login.session {
+                Session::Guest => "访客模式".into(),
+                Session::Expired => "登录已过期，请重新扫码。".into(),
+                Session::SignedIn {
+                    name,
+                    persistent: true,
+                } => format!("已登录 · {name}"),
+                Session::SignedIn {
+                    name,
+                    persistent: false,
+                } => {
+                    format!("已登录 · {name}（仅本次会话）")
+                }
+            }
+        };
+        let action = match &self.login.flow {
+            Flow::Starting | Flow::Code(_) => {
+                label("cancel-account-login", "取消").on_click(cx.listener(|this, _, _, cx| {
+                    this.login.cancel(&this.engine, &this.tx);
+                    cx.notify();
+                }))
+            }
+            Flow::SigningOut => label("account-sign-out-pending", "正在退出…").disabled(true),
+            Flow::Idle if signed_in => label("account-sign-out", "退出登录")
+                .disabled(self.login.checking)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.login.sign_out(&this.engine, &this.tx);
+                    cx.notify();
+                })),
+            Flow::Idle => label("account-start-login", "扫码登录")
+                .primary()
+                .disabled(self.login.checking || self.login.awaiting_code)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.login.start(&this.engine, &this.tx);
+                    cx.notify();
+                })),
+        };
+        color
+            .panel()
+            .p(CARD_GUTTER)
+            .gap(px(12.))
+            .child(
+                row()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(heading("哔哩哔哩账号"))
+                            .child(muted(status, color).truncate()),
+                    )
+                    .child(div().flex_shrink_0().child(action)),
+            )
+            .when(matches!(self.login.flow, Flow::Starting), |panel| {
+                panel.child(muted("正在获取登录二维码…", color))
+            })
+            .when(
+                matches!(self.login.flow, Flow::Idle) && self.login.awaiting_code,
+                |panel| panel.child(muted("正在结束扫码…", color)),
+            )
+            .when_some(
+                match &self.login.flow {
+                    Flow::Code(attempt) => Some(attempt),
+                    _ => None,
+                },
+                |panel, attempt| {
+                    let instruction = if attempt.scanned {
+                        "已扫码，请在手机上确认登录。"
+                    } else {
+                        "打开哔哩哔哩客户端，扫描二维码登录。"
+                    };
+                    panel.child(
+                        row()
+                            .flex_wrap()
+                            .gap(px(14.))
+                            .child(login_qr_view(attempt.code.clone()))
+                            .child(muted(instruction, color)),
+                    )
+                },
+            )
+            .when_some(self.login.message.as_ref(), |panel, message| {
+                panel.child(muted(message.clone(), color))
+            })
+    }
+
+    fn settings(&self, color: Palette, cx: &mut Context<Self>) -> AnyElement {
+        column()
+            .gap(SECTION_GAP)
+            .child(self.account_settings(color, cx))
+            .child(
+                color
+                    .panel()
+                    .p(CARD_GUTTER)
+                    .gap(px(10.))
+                    .child(heading("外观"))
+                    .child(row().gap(px(5.)).children(
+                        [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")].map(
+                            |(theme, name)| {
+                                label(theme, name)
+                                    .selected(self.snapshot.theme == theme)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.change_theme(theme, window, cx)
+                                    }))
+                            },
+                        ),
+                    )),
+            )
+            .child(
+                color
+                    .panel()
+                    .p(CARD_GUTTER)
+                    .gap(px(10.))
+                    .child(heading("播放"))
+                    .child(
+                        row().gap(px(5.)).children(
+                            [
+                                PlayMode::Order,
+                                PlayMode::RepeatAll,
+                                PlayMode::RepeatOne,
+                                PlayMode::Shuffle,
+                            ]
+                            .map(|mode| {
+                                label(mode.label(), mode.label())
+                                    .selected(self.snapshot.mode == mode)
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.change_mode(mode, cx)
+                                        }),
+                                    )
+                            }),
+                        ),
+                    )
+                    .child(muted("自动音质优先选择当前可用、可解码的音轨。", color)),
+            )
+            .child(
+                color
+                    .panel()
+                    .p(CARD_GUTTER)
+                    .gap(px(8.))
+                    .child(heading("关于 BiliMusic"))
+                    .child(muted(
+                        format!("版本 {} · GPUI + Rust", env!("CARGO_PKG_VERSION")),
+                        color,
+                    ))
+                    .child(muted("使用公开的 B 站内容或设备上的音频文件。", color))
+                    .child(div().h(px(1.)).bg(color.divider()))
+                    .child(heading("支持创作"))
+                    .child(muted(
+                        "如果 BiliMusic 对你有帮助，欢迎使用微信或支付宝扫码赞赏，支持后续开发。",
+                        color,
+                    ))
+                    .child(
+                        row().items_start().flex_wrap().gap(px(14.)).children(
+                            [
+                                ("微信", "support/wechat.jpg"),
+                                ("支付宝", "support/alipay.jpg"),
+                            ]
+                            .map(|(name, path)| {
+                                column()
+                                    .w(px(204.))
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(7.))
+                                    .child(
+                                        artwork(path)
+                                            .w_full()
+                                            .h(px(286.))
+                                            .object_fit(ObjectFit::Contain),
+                                    )
+                                    .child(muted(name, color))
+                            }),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn track_row(
+        &self,
+        scope: &'static str,
+        index: usize,
+        track: &Track,
+        context: TrackContext,
+        selected: bool,
+        color: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let play_track = track.clone();
+        let id = SharedString::from(format!("{scope}-{index}-play"));
+        let actions = self.track_actions(scope, index, track, context, cx);
+        row()
+            .h(px(52.))
+            .gap(px(11.))
+            .px(px(6.))
+            .when(index > 0 && !selected, |row| {
+                row.border_t_1().border_color(color.divider())
+            })
+            .when(selected, |row| row.rounded(px(9.)).bg(color.tint))
+            .child(cover(&track.cover_url, &track.title, ROW_COVER, color))
+            .child(track_labels(&track.title, &track.artist, color))
+            .child(timestamp(track.duration_ms, color))
+            .child(
+                control(id, "bili/play.svg", "播放曲目").on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        let (tracks, selected) = match context {
+                            TrackContext::Playlist { id, .. } => this
+                                .snapshot
+                                .playlists
+                                .iter()
+                                .find(|list| list.id == id)
+                                .and_then(|list| {
+                                    let selected = list
+                                        .tracks
+                                        .iter()
+                                        .position(|track| track.same_recording(&play_track))?;
+                                    Some((list.tracks.clone(), selected))
+                                })
+                                .unwrap_or_else(|| (vec![play_track.clone()], 0)),
+                            _ => (vec![play_track.clone()], 0),
+                        };
+                        this.play_tracks(tracks, selected, window, cx);
+                    },
+                )),
+            )
+            .child(actions)
+            .into_any_element()
+    }
+
+    fn track_actions(
+        &self,
+        scope: &'static str,
+        index: usize,
+        track: &Track,
+        context: TrackContext,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let track = track.clone();
+        let lists = self
+            .snapshot
+            .playlists
+            .iter()
+            .filter(|list| list.id != 1)
+            .map(|list| (list.id, list.name.clone()))
+            .collect::<Vec<_>>();
+        let favorite = self.snapshot.is_favorite(&track);
+        let menu_action = menu_dispatcher(cx);
+        control(SharedString::from(format!("{scope}-{index}-more")), "bili/more.svg", "曲目操作")
+            .dropdown_menu_with_anchor(Corner::TopRight, move |menu, _, _| {
+                let command = |title, request| menu_item(title, request, menu_action.clone());
+                let mut menu = menu
+                    .item(command("下一首播放", json!({"op":"play_next","track":track})))
+                    .item(command("加入队列", json!({"op":"append","track":track})))
+                    .item(command(if favorite { "移出喜欢" } else { "加入喜欢" }, json!({"op":"toggle_favorite","track":track})));
+                for (id, name) in &lists {
+                    menu = menu.item(menu_item(format!("加入「{name}」"), json!({
+                        "op":"playlist_add","id":id,"track":track
+                    }), menu_action.clone()));
+                }
+                match context {
+                    TrackContext::Normal => {}
+                    TrackContext::History => {
+                        menu = menu.separator().item(command("从历史移除",
+                            json!({"op":"history_remove","bvid":track.bvid,"cid":track.cid})));
+                    }
+                    TrackContext::Playlist { id, index, len } => {
+                        menu = menu.separator().item(command("从歌单移除",
+                            json!({"op":"playlist_remove","id":id,"bvid":track.bvid,"cid":track.cid})));
+                        if index > 0 {
+                            menu = menu.item(command("上移",
+                                json!({"op":"playlist_move","id":id,"bvid":track.bvid,"cid":track.cid,"index":index-1})));
+                        }
+                        if index + 1 < len {
+                            menu = menu.item(command("下移",
+                                json!({"op":"playlist_move","id":id,"bvid":track.bvid,"cid":track.cid,"index":index+1})));
+                        }
+                    }
+                }
+                if track.local_path.is_none() {
+                    menu = menu.separator().link("在 B 站打开", format!("https://www.bilibili.com/video/{}/", track.bvid));
+                }
+                menu
+            }).into_any_element()
+    }
+
+    fn queue(&self, color: Palette, wide: bool, cx: &mut Context<Self>) -> Div {
+        let current = self.snapshot.current();
+        let length = self.snapshot.queue.len();
+        let current_index = self
+            .snapshot
+            .current_id
+            .and_then(|id| self.snapshot.queue.iter().position(|entry| entry.id == id));
+        color
+            .panel()
+            .when(wide, |panel| panel.w(px(330.)))
+            .when(!wide, |panel| panel.w_full())
+            .flex_shrink_0()
+            .h_full()
+            .min_h_0()
+            .p(px(12.))
+            .gap(px(7.))
+            .child(
+                row().justify_between().child(heading("播放队列")).child(
+                    row()
+                        .gap(px(4.))
+                        .when(length > 0, |row| {
+                            row.child(label("clear-queue", "清空").on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.change_selection(
+                                        json!({"op":"clear_queue"}),
+                                        false,
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )))
+                        })
+                        .child(
+                            control("queue-close", "icons/close.svg", "关闭播放队列").on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    if wide {
+                                        this.queue_open = false;
+                                    } else {
+                                        this.narrow_queue_open = false;
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                ),
+            )
+            .when(length == 0, |panel| {
+                panel.child(
+                    div()
+                        .py(px(13.))
+                        .child(muted("从搜索结果或歌单添加曲目。", color)),
+                )
+            })
+            .when_some(current, |panel, entry| {
+                panel
+                    .child(muted(
+                        if self.wants_play && self.play_state == Playback::Playing {
+                            "正在播放"
+                        } else {
+                            "当前曲目"
+                        },
+                        color,
+                    ))
+                    .child(self.queue_row(
+                        entry,
+                        current_index.unwrap_or_default(),
+                        length,
+                        true,
+                        color,
+                        cx,
+                    ))
+            })
+            .child(
+                column()
+                    .id("queue-content")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(px(3.))
+                    .when(length > usize::from(current.is_some()), |list| {
+                        list.child(muted("队列曲目", color).py(px(4.)))
+                    })
+                    .children(
+                        self.snapshot
+                            .queue
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, entry)| Some(entry.id) != self.snapshot.current_id)
+                            .map(|(index, entry)| {
+                                self.queue_row(entry, index, length, false, color, cx)
+                            }),
+                    ),
+            )
+    }
+
+    fn queue_row(
+        &self,
+        entry: &QueueEntry,
+        index: usize,
+        len: usize,
+        current: bool,
+        color: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = entry.id;
+        let dispatch = menu_dispatcher(cx);
+        row()
+            .h(px(55.))
+            .gap(px(8.))
+            .px(px(7.))
+            .rounded(px(10.))
+            .when(current, |row| {
+                row.bg(color.tint).border_1().border_color(color.divider())
+            })
+            .child(cover(
+                &entry.track.cover_url,
+                &entry.track.title,
+                ROW_COVER,
+                color,
+            ))
+            .child(track_labels(&entry.track.title, &entry.track.artist, color))
+            .child(timestamp(entry.track.duration_ms, color))
+            .child(if current {
+                row()
+                    .size(px(32.))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .text_color(color.teal)
+                    .child(ico("bili/equalizer.svg"))
+                    .into_any_element()
+            } else {
+                control(("play-queue", id as usize), "bili/play.svg", "播放曲目")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.change_selection(
+                            json!({"op":"select","id":id}),
+                            true,
+                            true,
+                            window,
+                            cx,
+                        );
+                    }))
+                    .into_any_element()
+            })
+            .child(
+                control(("queue-menu", id as usize), "bili/more.svg", "队列操作")
+                    .dropdown_menu_with_anchor(Corner::TopRight, move |mut menu, _, _| {
+                        if index > 0 {
+                            menu = menu.item(menu_item(
+                                "上移",
+                                json!({"op":"move","id":id,"index":index-1}),
+                                dispatch.clone(),
+                            ));
+                        }
+                        if index + 1 < len {
+                            menu = menu.item(menu_item(
+                                "下移",
+                                json!({"op":"move","id":id,"index":index+1}),
+                                dispatch.clone(),
+                            ));
+                        }
+                        menu.item(menu_item(
+                            "从队列移除",
+                            json!({"op":"remove","id":id}),
+                            dispatch.clone(),
+                        ))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn dock(
+        &self,
+        color: Palette,
+        wide: bool,
+        gutter: Pixels,
+        queue_open: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let current = self.snapshot.current().map(|entry| &entry.track);
+        let current_title = current
+            .map_or("没有正在播放的曲目", |track| track.title.as_str())
+            .to_owned();
+        let subtitle = match self.play_state {
+            Playback::Loading => "正在加载音频…".into(),
+            Playback::Failed => "点击播放以重试".into(),
+            _ => current.map_or(String::new(), |track| track.artist.clone()),
+        };
+        let mode = self.snapshot.mode;
+        let wants_play = self.wants_play;
+        let quality = if self.quality.is_empty() {
+            "自动音质"
+        } else {
+            &self.quality
+        };
+        let favorite_button = current.cloned().map(|track| {
+            let liked = self.snapshot.is_favorite(&track);
+            control(
+                "favorite",
+                if liked {
+                    "bili/hearted.svg"
+                } else {
+                    "bili/heart.svg"
+                },
+                if liked {
+                    "移出喜欢"
+                } else {
+                    "加入喜欢"
+                },
+            )
+            .selected(liked)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.command(json!({"op":"toggle_favorite","track":track}), cx);
+            }))
+        });
+        let flank = px(if wide { 240. } else { 156. });
+        row()
+            .h(px(92.))
+            .flex_shrink_0()
+            .gap(SECTION_GAP)
+            .px(gutter)
+            .border_t_1()
+            .border_color(color.edge)
+            .bg(color.chrome())
+            .child(
+                row()
+                    .w(flank)
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .gap(px(10.))
+                    .child(cover(
+                        current.map_or("", |track| track.cover_url.as_str()),
+                        &current_title,
+                        if wide { 46. } else { 40. },
+                        color,
+                    ))
+                    .child(track_labels(&current_title, &subtitle, color))
+                    .when_some(favorite_button, |this, button| this.child(button)),
+            )
+            .child(
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(
+                        row()
+                            .justify_center()
+                            .gap(px(if wide { 10. } else { 5. }))
+                            .child(
+                                control("shuffle", "bili/shuffle.svg", "随机播放")
+                                    .selected(mode == PlayMode::Shuffle)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.change_mode(
+                                            if mode == PlayMode::Shuffle {
+                                                PlayMode::Order
+                                            } else {
+                                                PlayMode::Shuffle
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                control("previous", "bili/previous.svg", "上一首")
+                                    .disabled(current.is_none())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.change_selection(
+                                            json!({"op":"previous"}),
+                                            true,
+                                            true,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("play-pause")
+                                    .primary()
+                                    .with_size(px(40.))
+                                    .rounded(px(22.))
+                                    .icon(ico(if wants_play {
+                                        "bili/pause.svg"
+                                    } else {
+                                        "bili/play.svg"
+                                    }))
+                                    .tooltip(if wants_play { "暂停" } else { "播放" })
+                                    .disabled(self.snapshot.queue.is_empty())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_playback(window, cx)
+                                    })),
+                            )
+                            .child(
+                                control("next", "bili/next.svg", "下一首")
+                                    .disabled(current.is_none())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.change_selection(
+                                            json!({"op":"next"}),
+                                            true,
+                                            true,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                control(
+                                    "repeat",
+                                    "bili/repeat.svg",
+                                    format!("{} · 切换循环模式", mode.label()),
+                                )
+                                .selected(matches!(mode, PlayMode::RepeatAll | PlayMode::RepeatOne))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.change_mode(mode.toggle_repeat(), cx)
+                                    },
+                                )),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .max_w(px(620.))
+                            .gap(px(8.))
+                            .child(timestamp(self.position, color))
+                            .child(
+                                Slider::new(&self.seek_slider)
+                                    .disabled(self.duration <= 0)
+                                    .flex_1(),
+                            )
+                            .child(timestamp(self.duration, color).text_left()),
+                    ),
+            )
+            .child(
+                row()
+                    .w(flank)
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .justify_end()
+                    .gap(px(6.))
+                    .when(wide, |row| {
+                        row.child(
+                            div()
+                                .px(px(8.))
+                                .py(px(4.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(color.edge)
+                                .bg(color.tint.opacity(0.44))
+                                .text_size(px(11.))
+                                .text_color(color.teal)
+                                .line_clamp(1)
+                                .text_ellipsis()
+                                .child(quality.to_owned()),
+                        )
+                    })
+                    .child(ico("bili/volume.svg").text_color(color.teal))
+                    .child(Slider::new(&self.volume_slider).w(px(if wide { 54. } else { 46. })))
+                    .child(
+                        control("queue-toggle", "bili/queue.svg", "播放队列")
+                            .selected(queue_open)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if wide {
+                                    this.queue_open = !this.queue_open;
+                                } else {
+                                    this.narrow_queue_open = !this.narrow_queue_open;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        control("mini-toggle", "bili/mini.svg", "迷你播放器")
+                            .with_size(px(28.))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.switch_mini(window, cx);
+                            })),
+                    ),
+            )
+    }
+}
+
+impl Player {
+    pub(super) fn mini_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let color = Palette::new(cx.theme().mode == ThemeMode::Dark);
+        let current = self.snapshot.current().map(|entry| &entry.track);
+        let name = current.map_or("迷你播放器", |track| track.title.as_str());
+        let artist = current.map_or("请选择曲目", |track| track.artist.as_str());
+        let focused =
+            self.mini.focus.as_ref().is_some_and(|focus| {
+                focus.contains_focused(window, cx) && !focus.is_focused(window)
+            });
+        let reveal_controls = self.mini.hover || focused;
+        let dragging_area = row()
+            .id("mini-drag-handle")
+            .flex_1()
+            .min_w_0()
+            .gap(px(8.))
+            .window_control_area(gpui::WindowControlArea::Drag)
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                mini::begins_drag(window)
+            })
+            .child(cover(
+                current.map_or("", |track| track.cover_url.as_str()),
+                name,
+                33.,
+                color,
+            ))
+            .child(track_labels(name, artist, color));
+        let header = row()
+            .gap(px(5.))
+            .h(px(38.))
+            .flex_shrink_0()
+            .child(dragging_area)
+            .child(
+                row()
+                    .w(px(if mini::supports_pin() { 105. } else { 80. }))
+                    .justify_end()
+                    .gap(px(2.))
+                    .when(reveal_controls, |actions| {
+                        actions
+                            .when(current.is_some(), |actions| {
+                                actions.child(
+                                    control("mini-import", "bili/lyrics.svg", "导入 LRC 歌词")
+                                        .with_size(px(25.))
+                                        .disabled(self.lyric_importing)
+                                        .on_click(
+                                            cx.listener(|player, _, _, cx| {
+                                                player.import_lyrics(cx)
+                                            }),
+                                        ),
+                                )
+                            })
+                            .when(mini::supports_pin(), |actions| {
+                                actions.child(
+                                    control(
+                                        "mini-pin",
+                                        "bili/pin.svg",
+                                        if self.mini.pinned {
+                                            "取消置顶"
+                                        } else {
+                                            "窗口置顶"
+                                        },
+                                    )
+                                    .with_size(px(25.))
+                                    .selected(self.mini.pinned)
+                                    .on_click(cx.listener(
+                                        |player, _, window, cx| player.toggle_mini_pin(window, cx),
+                                    )),
+                                )
+                            })
+                            .child(
+                                control("mini-restore", "bili/restore.svg", "还原主窗口 · Esc")
+                                    .with_size(px(25.))
+                                    .on_click(cx.listener(|player, _, window, cx| {
+                                        player.switch_mini(window, cx)
+                                    })),
+                            )
+                    })
+                    .child(
+                        Button::new("mini-play")
+                            .primary()
+                            .compact()
+                            .rounded(px(14.))
+                            .with_size(px(25.))
+                            .icon(ico(if self.wants_play {
+                                "bili/pause.svg"
+                            } else {
+                                "bili/play.svg"
+                            }))
+                            .tooltip(if self.wants_play { "暂停" } else { "播放" })
+                            .disabled(self.snapshot.queue.is_empty())
+                            .on_click(cx.listener(|player, _, window, cx| {
+                                player.toggle_playback(window, cx)
+                            })),
+                    ),
+            );
+        column()
+            .id("mini-player")
+            .key_context("MiniPlayer")
+            .when_some(self.mini.focus.as_ref(), |view, focus| {
+                view.track_focus(focus)
+            })
+            .size_full()
+            .text_color(color.ink)
+            .text_size(px(13.))
+            .bg(linear_gradient(
+                124.,
+                linear_color_stop(color.water, 0.),
+                linear_color_stop(color.base, 0.9),
+            ))
+            .on_action(
+                cx.listener(|player, _: &ToggleMini, window, cx| player.switch_mini(window, cx)),
+            )
+            .on_action(
+                cx.listener(|player, _: &RestoreMain, window, cx| player.switch_mini(window, cx)),
+            )
+            .on_action(
+                cx.listener(|player, _: &PinMini, window, cx| player.toggle_mini_pin(window, cx)),
+            )
+            .on_action(cx.listener(|player, _: &ImportLyrics, _, cx| player.import_lyrics(cx)))
+            .on_action(cx.listener(|player, _: &ToggleMiniPlayback, window, cx| {
+                player.toggle_playback(window, cx)
+            }))
+            .on_hover(cx.listener(|player, hovered: &bool, _, cx| {
+                if player.mini.hover != *hovered {
+                    player.mini.hover = *hovered;
+                    cx.notify();
+                }
+            }))
+            .child(
+                column()
+                    .size_full()
+                    .p(px(8.))
+                    .gap(px(4.))
+                    .bg(color.chrome())
+                    .child(header)
+                    .child(self.mini_lyrics(color, cx))
+                    .child(
+                        row()
+                            .gap(px(5.))
+                            .min_h(px(16.))
+                            .child(muted(format_time(self.position), color))
+                            .child(
+                                Slider::new(&self.seek_slider)
+                                    .flex_1()
+                                    .disabled(self.duration <= 0),
+                            )
+                            .child(muted(format_time(self.duration), color)),
+                    ),
+            )
+    }
+
+    fn mini_lyrics(&self, color: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let panel = column()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .p(px(4.))
+            .rounded(px(9.))
+            .bg(color.paper.opacity(0.68))
+            .border_1()
+            .border_color(color.edge)
+            .overflow_hidden();
+
+        if let Some(message) = &self.error {
+            return panel
+                .justify_center()
+                .child(muted(message.clone(), color).text_center().line_clamp(2))
+                .into_any_element();
+        }
+        match &self.lyrics {
+            LyricStatus::Ready(lyrics) => {
+                let index = lyrics.active(self.position);
+                let before = index
+                    .and_then(|index| index.checked_sub(1))
+                    .and_then(|index| lyrics.line(index));
+                let active = index.and_then(|index| lyrics.line(index));
+                let upcoming = lyrics.line(index.map_or(0, |index| index + 1));
+                let rows = column()
+                    .flex_1()
+                    .justify_center()
+                    .gap(px(1.))
+                    .child(
+                        muted(
+                            before.map_or("", |line| line.text.as_str()).to_owned(),
+                            color,
+                        )
+                        .text_center()
+                        .h(px(15.))
+                        .line_clamp(1)
+                        .text_ellipsis(),
+                    )
+                    .child(
+                        div()
+                            .h(px(22.))
+                            .text_center()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color.teal)
+                            .line_clamp(1)
+                            .text_ellipsis()
+                            .child(
+                                active
+                                    .map_or("等待歌词", |line| line.text.as_str())
+                                    .to_owned(),
+                            ),
+                    )
+                    .child(
+                        muted(
+                            upcoming.map_or("", |line| line.text.as_str()).to_owned(),
+                            color,
+                        )
+                        .text_center()
+                        .h(px(15.))
+                        .line_clamp(1)
+                        .text_ellipsis(),
+                    );
+                let mut content = rows.into_any_element();
+                if self.wants_play
+                    && let Some(index) = index
+                {
+                    content = content
+                        .with_animation(
+                            ("mini-lyric-line", index),
+                            Animation::new(Duration::from_millis(168))
+                                .with_easing(|progress| 1. - (1. - progress).powi(2)),
+                            |child, progress| {
+                                div()
+                                    .size_full()
+                                    .relative()
+                                    .top(px((1. - progress) * 8.))
+                                    .child(child)
+                                    .into_any_element()
+                            },
+                        )
+                        .into_any_element();
+                }
+                panel.child(content).into_any_element()
+            }
+            state => {
+                let message = match state {
+                    LyricStatus::Loading => "正在读取本机歌词…",
+                    LyricStatus::Failed(message) => message,
+                    _ if self.snapshot.current_id.is_none() => "选择曲目后显示同步歌词",
+                    _ => "当前曲目暂无同步歌词",
+                };
+                panel
+                    .justify_center()
+                    .items_center()
+                    .child(muted(message.to_owned(), color).line_clamp(2).text_center())
+                    .when(
+                        self.snapshot.current_id.is_some()
+                            && !matches!(state, LyricStatus::Loading),
+                        |this| {
+                            this.child(
+                                label("mini-attach-lyrics", "导入 LRC")
+                                    .disabled(self.lyric_importing)
+                                    .on_click(
+                                        cx.listener(|player, _, _, cx| player.import_lyrics(cx)),
+                                    ),
+                            )
+                        },
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+fn menu_dispatcher(
+    cx: &Context<Player>,
+) -> impl Fn(Value, &ClickEvent, &mut Window, &mut App) + Clone + use<> {
+    let player = cx.entity().downgrade();
+    move |request, _, window, cx| {
+        let remove = request.get("op").and_then(Value::as_str) == Some("remove");
+        let _ = player.update(cx, |this, cx| {
+            if remove {
+                this.change_selection(request, this.wants_play, false, window, cx);
+            } else {
+                this.command(request, cx);
+            }
+        });
+    }
+}
+
+fn menu_item(
+    title: impl Into<SharedString>,
+    request: Value,
+    dispatch: impl Fn(Value, &ClickEvent, &mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::new(title)
+        .on_click(move |event, window, cx| dispatch(request.clone(), event, window, cx))
+}

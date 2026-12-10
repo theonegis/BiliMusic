@@ -82,14 +82,14 @@ class _AccountSettingsState extends State<_AccountSettings> {
             ),
           ] else
             _LibraryTile(
-              icon: Icons.qr_code_2_rounded,
+              icon: Icons.login_rounded,
               title: _busy
                   ? context.tr('正在检查登录状态', 'Checking sign-in status')
-                  : context.tr('扫码登录', 'Sign in with QR code'),
+                  : context.tr('登录哔哩哔哩', 'Sign in to Bilibili'),
               subtitle: expired
                   ? context.tr(
-                      '登录已过期，请重新扫码',
-                      'Your session expired. Scan the QR code again.',
+                      '登录已过期，请重新登录',
+                      'Your session expired. Sign in again.',
                     )
                   : context.tr(
                       '无需登录即可收听公开视频的音频',
@@ -143,6 +143,10 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
   Timer? _nextPoll;
   Timer? _expiration;
   List<String> _modules = const [];
+  Uri? _loginLink;
+  bool _showQr = false;
+  bool _opening = false;
+  bool _appUnavailable = false;
   String? _attempt;
   Object? _error;
   DateTime? _deadline;
@@ -164,6 +168,9 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
     setState(() {
       _phase = _LoginPhase.loading;
       _modules = const [];
+      _loginLink = null;
+      _opening = false;
+      _appUnavailable = false;
       _error = null;
     });
 
@@ -201,8 +208,12 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
       setState(() {
         _phase = _LoginPhase.waiting;
         _modules = modules;
+        // The core validates both the Bilibili origin and the attempt token.
+        _loginLink = Uri.tryParse(response['login_url'] as String? ?? '');
+        if (_loginLink?.scheme != 'https') _loginLink = null;
       });
       _schedulePoll();
+      if (!_showQr && _foreground) unawaited(_openBilibili());
     } catch (error) {
       if (!_matches(generation)) return;
       _stopAttempt();
@@ -215,6 +226,41 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
 
   bool _matches(int generation) =>
       mounted && !_leaving && _generation == generation;
+
+  Future<void> _openBilibili() async {
+    final link = _loginLink;
+    if (link == null || _opening) return;
+    final generation = _generation;
+    setState(() => _opening = true);
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        link,
+        mode: LaunchMode.externalNonBrowserApplication,
+      );
+    } on PlatformException {
+      // The HTTPS page remains available if the system cannot open the app.
+    } on MissingPluginException {
+      // The QR code remains usable without the system launcher.
+    }
+    if (!_matches(generation)) return;
+    setState(() {
+      _opening = false;
+      _appUnavailable = !opened;
+    });
+  }
+
+  Future<void> _openLoginPage() async {
+    final link = _loginLink;
+    if (link == null) return;
+    try {
+      await launchUrl(link, mode: LaunchMode.externalApplication);
+    } on PlatformException {
+      // Keep the QR alternative on screen.
+    } on MissingPluginException {
+      // Keep the QR alternative on screen.
+    }
+  }
 
   void _schedulePoll([Duration delay = _pollDelay]) {
     _nextPoll?.cancel();
@@ -329,14 +375,17 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    final showQr = _showQr || _loginLink == null;
     final (label, icon) = switch (_phase) {
       _LoginPhase.loading => (
         context.tr('正在获取二维码', 'Getting QR code'),
         Icons.qr_code_2_rounded,
       ),
       _LoginPhase.waiting => (
-        context.tr('等待扫码', 'Waiting for you to scan the code'),
-        Icons.qr_code_scanner_rounded,
+        showQr
+            ? context.tr('等待扫码', 'Waiting for you to scan the code')
+            : context.tr('请在哔哩哔哩确认登录', 'Confirm sign-in in Bilibili'),
+        showQr ? Icons.qr_code_scanner_rounded : Icons.smartphone_rounded,
       ),
       _LoginPhase.scanned => (
         context.tr(
@@ -372,10 +421,7 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
             child: Column(
               children: [
                 _ModalHeader(
-                  title: context.tr(
-                    '哔哩哔哩扫码登录',
-                    'Sign in to Bilibili with a QR code',
-                  ),
+                  title: context.tr('登录哔哩哔哩', 'Sign in to Bilibili'),
                   label: context.tr('返回', 'Back'),
                 ),
                 Expanded(
@@ -387,7 +433,7 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
                           padding: const EdgeInsets.all(20),
                           child: Column(
                             children: [
-                              if (_modules.isNotEmpty)
+                              if (showQr && _modules.isNotEmpty)
                                 ConstrainedBox(
                                   constraints: const BoxConstraints(
                                     maxWidth: 236,
@@ -444,21 +490,50 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage> {
                                     context.tr('重新获取二维码', 'Get a new QR code'),
                                   ),
                                 ),
+                              ] else if (!showQr && _modules.isNotEmpty) ...[
+                                const SizedBox(height: 15),
+                                FilledButton(
+                                  onPressed: _opening
+                                      ? null
+                                      : (_appUnavailable
+                                            ? _openLoginPage
+                                            : _openBilibili),
+                                  child: Text(
+                                    _appUnavailable
+                                        ? context.tr(
+                                            '打开哔哩哔哩确认页',
+                                            'Open Bilibili confirmation page',
+                                          )
+                                        : context.tr(
+                                            '前往哔哩哔哩 App',
+                                            'Open the Bilibili app',
+                                          ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      setState(() => _showQr = true),
+                                  child: Text(
+                                    context.tr('改用二维码', 'Use a QR code'),
+                                  ),
+                                ),
                               ],
                             ],
                           ),
                         ),
                       ),
                       const SizedBox(height: 14),
-                      Text(
-                        context.tr(
-                          '使用哔哩哔哩 App 的「扫一扫」扫描二维码。同一台手机上可先截图，再从扫一扫的相册选择截图。',
-                          'Scan the code with the Bilibili app. On the same phone, take a screenshot and choose it from the scanner’s photo gallery.',
+                      if (showQr && _modules.isNotEmpty)
+                        Text(
+                          context.tr(
+                            '用另一台设备的哔哩哔哩 App 扫码并确认登录。',
+                            'Scan this code and confirm in Bilibili on another device.',
+                          ),
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: _colors(context).onSurfaceVariant,
+                              ),
                         ),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: _colors(context).onSurfaceVariant,
-                        ),
-                      ),
                       const SizedBox(height: 12),
                       Center(
                         child: TextButton(

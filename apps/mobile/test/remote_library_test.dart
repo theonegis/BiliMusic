@@ -138,7 +138,7 @@ void main() {
     expect(find.text('请先登录哔哩哔哩账号'), findsOneWidget);
     await tester.tap(find.text('哔哩哔哩登录'));
     await tester.pumpAndSettle();
-    expect(find.text('哔哩哔哩扫码登录'), findsOneWidget);
+    expect(find.text('登录哔哩哔哩'), findsOneWidget);
     expect(
       gateway.requests.any((request) => request['op'] == 'auth_start'),
       isTrue,

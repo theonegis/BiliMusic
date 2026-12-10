@@ -51,13 +51,51 @@ class _PlaybackStage extends HookWidget {
   }
 }
 
-class _MusicVideo extends StatelessWidget {
+class _MusicVideo extends HookWidget {
   const _MusicVideo(this.track, {super.key});
 
   final Track track;
 
   @override
   Widget build(BuildContext context) {
+    final viewId = useState<int?>(null);
+    final aspectRatio = useState(16 / 9);
+    final id = viewId.value;
+    useEffect(() {
+      if (id == null) return null;
+      final channel = MethodChannel('bilimusic/video/$id');
+      var active = true;
+      var receivedUpdate = false;
+      void applyRatio(Object? value) {
+        if (active && value is num && value.isFinite && value > 0) {
+          aspectRatio.value = value.toDouble();
+        }
+      }
+
+      channel.setMethodCallHandler((call) async {
+        if (call.method == 'aspectRatioChanged') {
+          receivedUpdate = true;
+          applyRatio(call.arguments);
+        }
+      });
+      Future<void> readInitialRatio() async {
+        try {
+          final value = await channel.invokeMethod<num>('getAspectRatio');
+          if (!receivedUpdate) applyRatio(value);
+        } on PlatformException {
+          // Keep the placeholder ratio until the native player reports it.
+        } on MissingPluginException {
+          // A detached platform view may disappear before this request arrives.
+        }
+      }
+
+      unawaited(readInitialRatio());
+      return () {
+        active = false;
+        channel.setMethodCallHandler(null);
+      };
+    }, [id]);
+
     final args = {
       'bvid': track.bvid,
       'cid': track.cid,
@@ -72,23 +110,34 @@ class _MusicVideo extends StatelessWidget {
         viewType: 'bilimusic/video',
         creationParams: args,
         creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: (id) => viewId.value = id,
       ),
       TargetPlatform.iOS => UiKitView(
         viewType: 'bilimusic/video',
         creationParams: args,
         creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: (id) => viewId.value = id,
       ),
       _ => Center(
         child: Text(
           context.tr('当前设备暂时无法显示视频', 'Video is unavailable on this device'),
+          style: const TextStyle(color: Colors.white),
         ),
       ),
     };
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: AspectRatio(
-        aspectRatio: 16 / 9,
-        child: ColoredBox(color: Colors.black, child: content),
+    return Align(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .58,
+        ),
+        child: AspectRatio(
+          aspectRatio: aspectRatio.value,
+          child: ClipRRect(
+            key: const ValueKey('music-video-frame'),
+            borderRadius: BorderRadius.circular(6),
+            child: ColoredBox(color: Colors.black, child: content),
+          ),
+        ),
       ),
     );
   }
@@ -140,78 +189,41 @@ class _TimedLyrics extends HookWidget {
         );
       },
     );
-    return SizedBox(
-      height: 226,
-      child: SignalBuilder(
-        builder: (context) => _LyricAtmosphere(
-          playing: controller.status.value == 'playing',
-          child: lyrics,
-        ),
-      ),
-    );
+    return SizedBox(height: 226, child: _LyricAtmosphere(child: lyrics));
   }
 }
 
-class _LyricAtmosphere extends HookWidget {
-  const _LyricAtmosphere({required this.playing, required this.child});
+class _LyricAtmosphere extends StatelessWidget {
+  const _LyricAtmosphere({required this.child});
 
-  final bool playing;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final highContrast = MediaQuery.highContrastOf(context);
-    final animate =
-        playing &&
-        !highContrast &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        !MediaQuery.accessibleNavigationOf(context);
-    final drift = useAnimationController(
-      duration: const Duration(seconds: 18),
-      initialValue: .5,
-    );
-    useEffect(() {
-      if (animate) {
-        drift.repeat(reverse: true);
-      } else {
-        drift.stop();
-      }
-      return null;
-    }, [animate]);
+    if (MediaQuery.highContrastOf(context)) return SurfacePanel(child: child);
 
-    if (highContrast) return SurfacePanel(child: child);
-
-    final colors = _colors(context);
     final light = _isLight(context);
-    final sun = light ? const Color(0xffffd993) : const Color(0xffe7ae60);
+    final color = light ? const Color(0xfffff3e4) : const Color(0xff9aabcb);
+    final intensity = light ? .48 : .27;
     return Stack(
       fit: StackFit.expand,
       children: [
         IgnorePointer(
-          child: RepaintBoundary(
-            child: AnimatedBuilder(
-              animation: drift,
-              builder: (context, _) {
-                final phase = Curves.easeInOutSine.transform(drift.value);
-                return DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: Alignment(.24 + .20 * phase, -.32 + .14 * phase),
-                      radius: .68,
-                      colors: [
-                        sun.withValues(alpha: light ? .57 : .25),
-                        Color.lerp(
-                          sun,
-                          colors.primaryContainer,
-                          .47,
-                        )!.withValues(alpha: light ? .21 : .15),
-                        sun.withValues(alpha: 0),
-                      ],
-                      stops: const [0, .31, .86],
-                    ),
-                  ),
-                );
-              },
+          child: DecoratedBox(
+            key: const ValueKey('lyric-gradient'),
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(.28, -.04),
+                radius: .53,
+                colors: [
+                  color.withValues(alpha: intensity),
+                  color.withValues(alpha: intensity * .73),
+                  color.withValues(alpha: intensity * .31),
+                  color.withValues(alpha: intensity * .08),
+                  color.withValues(alpha: 0),
+                ],
+                stops: const [0, .25, .57, .82, 1],
+              ),
             ),
           ),
         ),

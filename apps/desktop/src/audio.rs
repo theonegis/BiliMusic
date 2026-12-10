@@ -28,6 +28,7 @@ use symphonia::core::{
 };
 
 const MEDIA_LIMIT: usize = 96 * 1024 * 1024;
+pub(super) const DEFAULT_VOLUME: f32 = 0.72;
 
 pub(crate) type Generation = u64;
 
@@ -546,7 +547,7 @@ fn audio_loop(
     let mut generation = 0;
     let mut output = None;
     let mut state = AudioState::default();
-    let mut volume = 0.72;
+    let mut volume = DEFAULT_VOLUME;
     loop {
         let mut ready = None;
         match commands.recv_timeout(Duration::from_millis(120)) {

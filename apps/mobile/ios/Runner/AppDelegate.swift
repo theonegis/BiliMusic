@@ -16,6 +16,9 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "BiliMusicPlayer") else { return }
     playback.connect(registrar.messenger())
-    registrar.register(MusicVideoFactory(audio: playback), withId: "bilimusic/video")
+    registrar.register(
+      MusicVideoFactory(audio: playback, messenger: registrar.messenger()),
+      withId: "bilimusic/video"
+    )
   }
 }

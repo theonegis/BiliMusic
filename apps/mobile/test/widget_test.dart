@@ -5,17 +5,27 @@ import 'package:bilimusic/mobile_pages.dart';
 import 'package:bilimusic/music_controller.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, StandardMethodCodec, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
         BackdropFilter,
+        BorderRadius,
         Brightness,
+        CheckedPopupMenuItem,
+        ClipRRect,
         EditableText,
+        BoxDecoration,
+        DecoratedBox,
+        RadialGradient,
         ListView,
+        ListTile,
         Offset,
         Scrollable,
         Size,
-        Theme;
+        Theme,
+        ValueKey;
 
 class FakeGateway implements MobileGateway {
   FakeGateway({this.snapshot = const {}});
@@ -36,11 +46,19 @@ class FakeGateway implements MobileGateway {
       final requestId = request['query']! as String;
       return pendingSearch.putIfAbsent(requestId, Completer<Json>.new).future;
     }
+    if (request['op'] == 'detail') {
+      return {
+        'tracks': [coast],
+      };
+    }
     if (request['op'] == 'set_theme_accent') {
       snapshot = {...snapshot, 'theme_accent': request['accent']};
     }
     if (request['op'] == 'set_ui_language') {
       snapshot = {...snapshot, 'ui_language': request['language']};
+    }
+    if (request['op'] == 'set_mode') {
+      snapshot = {...snapshot, 'mode': request['mode']};
     }
     if (request['op'] == 'lyrics') {
       return {
@@ -99,15 +117,16 @@ void main() {
     'queue shows temporary playback above the songs added by the user',
     (tester) async {
       final temporary = {...coast, 'cid': 9, 'title': '临时播放 D'};
+      final saved = [
+        {'id': 7, 'track': coast},
+        {
+          'id': 8,
+          'track': {...coast, 'cid': 4, 'title': '列表歌曲 B'},
+        },
+      ];
       final gateway = FakeGateway(
         snapshot: {
-          'queue': [
-            {'id': 7, 'track': coast},
-            {
-              'id': 8,
-              'track': {...coast, 'cid': 4, 'title': '列表歌曲 B'},
-            },
-          ],
+          'queue': saved,
           'current_id': 9,
           'current': {'id': 9, 'track': temporary},
         },
@@ -128,12 +147,38 @@ void main() {
         lessThan(tester.getTopLeft(queued).dy),
       );
       expect(tester.widget<TrackRow>(current).current, isTrue);
+
+      gateway._events.add({
+        'status': 'playing',
+        'snapshot': {
+          ...gateway.snapshot,
+          'queue': [
+            ...saved,
+            {'id': 9, 'track': temporary},
+          ],
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(current, findsNWidgets(2));
+      expect(
+        tester.getTopLeft(current.first).dy,
+        lessThan(tester.getTopLeft(queued).dy),
+      );
+      expect(
+        tester.getTopLeft(current.last).dy,
+        greaterThan(tester.getTopLeft(queued).dy),
+      );
+      expect(tester.widget<TrackRow>(current.last).current, isTrue);
     },
   );
 
   testWidgets('theme color changes live without switching dark mode', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final gateway = FakeGateway(snapshot: {'theme': 'dark', 'queue': []});
     await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
     await tester.pumpAndSettle();
@@ -142,6 +187,9 @@ void main() {
     final title = find.text('外观');
     final initial = Theme.of(tester.element(title));
     expect(initial.brightness, Brightness.dark);
+    final appearance = tester.getRect(
+      find.byKey(const ValueKey('appearance-mode-card')),
+    );
     await tester.scrollUntilVisible(
       find.text('紫罗兰'),
       140,
@@ -149,6 +197,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('界面主题'), findsOneWidget);
+    final accents = tester.getRect(
+      find.byKey(const ValueKey('theme-accent-card')),
+    );
+    expect(accents.left, appearance.left);
+    expect(accents.right, appearance.right);
     await tester.tap(find.text('紫罗兰'));
     await tester.pumpAndSettle();
     expect(gateway.requests.last, {
@@ -162,6 +215,34 @@ void main() {
     expect(updated.brightness, Brightness.dark);
     expect(updated.colorScheme.primary, isNot(initial.colorScheme.primary));
     expect(gateway.snapshot['theme_accent'], 'violet');
+  });
+
+  testWidgets('opens the queue from the library and selects playback modes', (
+    tester,
+  ) async {
+    final gateway = FakeGateway(snapshot: {'mode': 'order', 'queue': []});
+    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('音乐库'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '播放列表'));
+    await tester.pumpAndSettle();
+
+    final selector = find.byTooltip('播放模式');
+    for (final (label, mode) in [
+      ('单曲循环', 'repeat_one'),
+      ('列表随机播放', 'shuffle'),
+      ('列表顺序播放', 'order'),
+    ]) {
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, label),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+      expect(gateway.requests.last, {'op': 'set_mode', 'mode': mode});
+    }
   });
 
   testWidgets('queue caches the selected segment without moving playback', (
@@ -320,6 +401,42 @@ void main() {
     },
   );
 
+  testWidgets('lyric gradient stays still and video hides it', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final controller = MusicController(
+      FakeGateway(
+        snapshot: {
+          'queue': [
+            {'id': 7, 'track': coast},
+          ],
+          'current_id': 7,
+          'position_ms': 102000,
+        },
+      ),
+    );
+    await tester.pumpWidget(BiliMusicApp(controller: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('打开正在播放'));
+    await tester.pumpAndSettle();
+
+    final background = find.byKey(const ValueKey('lyric-gradient'));
+    final lyrics = find.text('这一行跟随播放进度');
+    final initial = tester.widget<DecoratedBox>(background).decoration;
+    expect((initial as BoxDecoration).gradient, isA<RadialGradient>());
+    final lyricsStart = tester.getCenter(lyrics);
+    await tester.pump(const Duration(seconds: 3));
+
+    expect(tester.widget<DecoratedBox>(background).decoration, initial);
+    expect(tester.getCenter(lyrics), lyricsStart);
+    expect(controller.status.value, 'paused');
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    await tester.tap(find.text('视频'));
+    await tester.pumpAndSettle();
+    expect(background, findsNothing);
+  });
+
   testWidgets(
     'switches lyrics and video without changing the playback session',
     (tester) async {
@@ -358,6 +475,83 @@ void main() {
       );
     },
   );
+
+  testWidgets('video frame follows the native aspect ratio on narrow screens', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const codec = StandardMethodCodec();
+    int? viewId;
+    MethodChannel sizeChannel(int id) => MethodChannel('bilimusic/video/$id');
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      call,
+    ) async {
+      if (call.method == 'create') {
+        viewId = (call.arguments as Map)['id'] as int;
+        messenger.setMockMethodCallHandler(sizeChannel(viewId!), (call) async {
+          expect(call.method, 'getAspectRatio');
+          return 2.0;
+        });
+        return 1;
+      }
+      if (call.method == 'resize') {
+        final args = call.arguments as Map;
+        return {'width': args['width'], 'height': args['height']};
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      if (viewId != null) {
+        messenger.setMockMethodCallHandler(sizeChannel(viewId!), null);
+      }
+    });
+    final gateway = FakeGateway(
+      snapshot: {
+        'queue': [
+          {'id': 7, 'track': coast},
+        ],
+        'current_id': 7,
+      },
+    );
+    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('打开正在播放'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('视频'));
+    await tester.pumpAndSettle();
+    final frame = find.byKey(const ValueKey('music-video-frame'));
+    final wide = tester.getSize(frame);
+    expect(wide.aspectRatio, closeTo(2, .005));
+    expect(wide.width, lessThan(390));
+    expect(
+      tester.widget<ClipRRect>(frame).borderRadius,
+      BorderRadius.circular(6),
+    );
+
+    final message = codec.encodeMethodCall(
+      const MethodCall('aspectRatioChanged', 0.5),
+    );
+    await messenger.handlePlatformMessage(
+      sizeChannel(viewId!).name,
+      message,
+      null,
+    );
+    await tester.pumpAndSettle();
+    final portrait = tester.getSize(frame);
+    expect(portrait.aspectRatio, closeTo(.5, .005));
+    expect(portrait.height, lessThanOrEqualTo(800 * .58));
+    expect(portrait.width, lessThan(wide.width));
+    expect(tester.getCenter(frame).dx, closeTo(195, .01));
+  });
 
   testWidgets('home cards and navigation share both horizontal edges', (
     tester,
@@ -503,7 +697,7 @@ void main() {
 
         await tester.tap(find.byTooltip('播放列表'));
         await tester.pumpAndSettle();
-        expect(find.text('播放列表'), findsOneWidget);
+        expect(find.byType(QueuePage), findsOneWidget);
         expect(find.byTooltip('歌曲操作'), findsWidgets);
         expect(tester.takeException(), isNull);
         await tester.tapAt(const Offset(12, 52));
@@ -526,6 +720,11 @@ void main() {
 
         await tester.tap(find.text('音乐库'));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('我的歌单'),
+          90,
+          scrollable: find.byType(Scrollable).last,
+        );
         expect(find.text('我的歌单'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.tap(find.byTooltip('设置'));
@@ -577,6 +776,20 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.text('海岸线'), findsWidgets);
+      expect(tester.takeException(), isNull);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('海岸线').last);
+      await tester.pumpAndSettle();
+      final detail = find.byKey(const ValueKey('search-detail-card'));
+      final bounds = tester.getRect(detail);
+      expect(bounds.left, greaterThanOrEqualTo(20));
+      expect(bounds.right, lessThanOrEqualTo(300));
+      expect(bounds.height, lessThan(300));
+      await tester.tap(find.byTooltip('关闭详情'));
+      await tester.pumpAndSettle();
+      expect(detail, findsNothing);
+      expect(find.widgetWithText(TrackRow, '海岸线'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -657,6 +870,58 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('home and queue search use the queue before Bilibili', (
+    tester,
+  ) async {
+    final gateway = FakeGateway(
+      snapshot: {
+        'queue': [
+          {'id': 7, 'track': coast},
+          {
+            'id': 8,
+            'track': {...coast, 'cid': 5, 'title': '海岸线（现场）'},
+          },
+        ],
+      },
+    );
+    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('搜索音乐或粘贴链接'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '  海岸 fm  ');
+    await tester.tap(find.byTooltip('提交搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放列表中的歌曲'), findsOneWidget);
+    expect(gateway.pendingSearch, isEmpty);
+    await tester.tap(find.widgetWithText(TrackRow, '海岸线（现场）'));
+    await tester.pumpAndSettle();
+    expect(gateway.requests.last, {'op': 'select', 'id': 8});
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('queue-tab')));
+    await tester.pumpAndSettle();
+    expect(find.byType(QueuePage), findsOneWidget);
+    await tester.tap(find.byTooltip('搜索音乐'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '远方');
+    await tester.tap(find.byTooltip('提交搜索'));
+    gateway.pendingSearch['远方']!.complete({
+      'videos': [
+        {...coast, 'bvid': 'BV1GJ411x7h7', 'title': '远方'},
+      ],
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('B 站搜索结果'), findsOneWidget);
+    expect(find.widgetWithText(TrackRow, '远方'), findsOneWidget);
+    expect(find.widgetWithText(TrackRow, '海岸线（现场）'), findsNothing);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.byType(QueuePage), findsOneWidget);
+    expect(find.widgetWithText(TrackRow, '海岸线（现场）'), findsOneWidget);
+  });
+
   testWidgets(
     'search caches only the selected song without changing the queue',
     (tester) async {
@@ -664,7 +929,7 @@ void main() {
       final controller = MusicController(gateway);
       await tester.pumpWidget(BiliMusicApp(controller: controller));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('搜索'));
+      await tester.tap(find.text('搜索音乐或粘贴链接'));
       await tester.pumpAndSettle();
 
       final search = controller.search('海岸线');

@@ -88,9 +88,12 @@ impl Bilibili {
                     && value.bytes().all(|b| b.is_ascii_alphanumeric())
             })
             .ok_or(CoreError::Source("哔哩哔哩未返回有效扫码授权"))?;
-        let qr = qr_matrix(data["url"].as_str().unwrap_or_default(), key)?;
+        let login_url = data["url"].as_str().unwrap_or_default();
+        let qr = qr_matrix(login_url, key)?;
         self.auth.start(&id, key.to_owned())?;
-        Ok(json!({"attempt_id":id,"modules":qr,"expires_in":QR_TTL.as_secs()}))
+        Ok(
+            json!({"attempt_id":id,"modules":qr,"login_url":login_url,"expires_in":QR_TTL.as_secs()}),
+        )
     }
 
     pub(crate) fn account_poll(&self, id: &str) -> Result<Value, CoreError> {

@@ -34,6 +34,7 @@ install -m 755 "$binary" "$bundle/Contents/MacOS/BiliMusic"
 install -m 644 "$packaging_dir/Info.plist" "$bundle/Contents/Info.plist"
 install -m 644 "$packaging_dir/../../../../LICENSE" "$bundle/Contents/Resources/LICENSE.txt"
 install -m 644 "$packaging_dir/../licenses/VIDEO-LICENSES.txt" "$bundle/Contents/Resources/VIDEO-LICENSES.txt"
+install -m 644 "$packaging_dir/../licenses/MEDIA-CONTROLS-LICENSE.txt" "$bundle/Contents/Resources/MEDIA-CONTROLS-LICENSE.txt"
 install -m 644 "$packaging_dir/../../../mobile/assets/licenses/LYRIC-CONVERSION-LICENSES.txt" "$bundle/Contents/Resources/LYRIC-CONVERSION-LICENSES.txt"
 mkdir -p "$bundle/Contents/Resources/licenses/xattr"
 for notice in LICENSE-APACHE LICENSE-MIT; do

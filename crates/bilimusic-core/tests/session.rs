@@ -147,33 +147,64 @@ fn account_queue_updates_resume_and_append_atomically() {
 }
 
 #[test]
-fn queue_edits_keep_the_current_duplicate_and_restore_position() {
+fn opening_an_old_queue_deduplicates_tracks_and_restores_current_position() {
     let dir = tempdir().unwrap();
     let engine = Engine::open(dir.path()).unwrap();
-    let state = call(
-        &engine,
-        json!({"op":"replace_queue","tracks":[track(1),track(1),track(2)],"index":1}),
-    );
-    let current = state["current_id"].as_i64().unwrap();
-    let first = state["queue"][0]["id"].as_i64().unwrap();
-    assert_ne!(current, first);
-
-    call(&engine, json!({"op":"move","id":current,"index":0}));
     call(
         &engine,
-        json!({"op":"progress","id":current,"position_ms":12_345}),
-    );
-    call(
-        &engine,
-        json!({"op":"progress","id":first,"position_ms":8_000}),
+        json!({"op":"replace_queue","tracks":[track(1),track(2)]}),
     );
     drop(engine);
 
+    let path = dir.path().join("library.sqlite3");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let stored: String = db
+        .query_row("SELECT content FROM library_state", [], |row| row.get(0))
+        .unwrap();
+    let mut stored: Value = serde_json::from_str(&stored).unwrap();
+    let current = 91;
+    let queue = stored["queue"].as_array_mut().unwrap();
+    let mut duplicate = queue[0].clone();
+    duplicate["id"] = json!(current);
+    queue.insert(1, duplicate);
+    stored["current_id"] = json!(current);
+    stored["next_id"] = json!(92);
+    db.execute(
+        "UPDATE library_state SET content = ?1, position_ms = 12345",
+        [stored.to_string()],
+    )
+    .unwrap();
+
     let reopened = Engine::open(dir.path()).unwrap();
     let state = call(&reopened, json!({"op":"snapshot"}));
+    assert_eq!(state["queue"].as_array().unwrap().len(), 2);
     assert_eq!(state["queue"][0]["id"], current);
+    assert_eq!(state["queue"][1]["track"]["cid"], 2);
     assert_eq!(state["current_id"], current);
     assert_eq!(state["position_ms"], 12_345);
+    let rows: i64 = db
+        .query_row(
+            "SELECT json_array_length(content, '$.queue') FROM library_state",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 2);
+}
+
+#[test]
+fn replacing_a_queue_keeps_distinct_segments_and_selects_the_requested_song() {
+    let dir = tempdir().unwrap();
+    let engine = Engine::open(dir.path()).unwrap();
+    let mut same_title = track(2);
+    same_title["title"] = track(1)["title"].clone();
+    let state = call(
+        &engine,
+        json!({"op":"replace_queue","tracks":[track(1),same_title,track(1)],"index":2}),
+    );
+    assert_eq!(state["queue"].as_array().unwrap().len(), 2);
+    assert_eq!(state["queue"][0]["id"], state["current_id"]);
+    assert_eq!(state["queue"][1]["track"]["cid"], 2);
 }
 
 #[test]

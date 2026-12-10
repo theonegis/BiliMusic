@@ -40,7 +40,11 @@ impl LanLibrary {
 
     pub(crate) fn merge(&self, remote: &Self, base: &Self) -> Self {
         Self {
-            queue: merge_tracks(&self.queue, &remote.queue, &base.queue),
+            queue: merge_tracks(
+                &unique_queue(&self.queue),
+                &unique_queue(&remote.queue),
+                &unique_queue(&base.queue),
+            ),
             favorites: merge_tracks(&self.favorites, &remote.favorites, &base.favorites),
             playlists: merge_ordered(
                 &self.playlists,
@@ -66,6 +70,15 @@ impl LanLibrary {
             ),
         }
     }
+}
+
+fn unique_queue(tracks: &[Track]) -> Vec<Track> {
+    let mut seen = HashSet::new();
+    tracks
+        .iter()
+        .filter(|track| seen.insert(track_key(track)))
+        .cloned()
+        .collect()
 }
 
 pub(crate) fn shared_track(track: &Track) -> Option<Track> {
@@ -231,6 +244,20 @@ mod tests {
         let result = local.merge(&peer, &previous);
         assert_eq!(result.playlists[0], local.playlists[0]);
         assert_eq!(result.playlists[1], peer.playlists[0]);
+    }
+
+    #[test]
+    fn older_devices_cannot_restore_a_removed_song_through_a_duplicate() {
+        let base = LanLibrary {
+            queue: vec![track(1)],
+            ..Default::default()
+        };
+        let peer = LanLibrary {
+            queue: vec![track(1), track(1), track(2), track(2)],
+            ..Default::default()
+        };
+        let local = LanLibrary::default();
+        assert_eq!(local.merge(&peer, &base).queue, vec![track(2)]);
     }
 
     #[test]

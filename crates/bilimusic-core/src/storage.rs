@@ -42,6 +42,15 @@ impl Storage {
                value TEXT NOT NULL
              );",
         )?;
+        if version == 1 {
+            let mut state = read_state(&tx)?;
+            if state.deduplicate_queue() {
+                tx.execute(
+                    "UPDATE library_state SET content = ?1 WHERE slot = 1",
+                    [serde_json::to_string(&state)?],
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(Self(conn))
     }

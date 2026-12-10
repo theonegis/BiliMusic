@@ -151,6 +151,7 @@ class MusicController {
   final quality = signal('');
   final error = signal<String?>(null);
   final loading = signal(true);
+  final queueResults = signal<List<QueueEntry>>([]);
   final results = signal<List<Track>>([]);
   final resultError = signal<String?>(null);
   final query = signal('');
@@ -209,18 +210,31 @@ class MusicController {
     }
   }
 
-  Future<void> search(String text, {bool append = false}) async {
+  Future<void> search(
+    String text, {
+    bool append = false,
+    Future<void> Function(String)? openLink,
+  }) async {
     final input = text.trim();
+    if (append && (!hasMore.value || input != query.value || searching.value)) {
+      return;
+    }
     final requestId = ++_searchId;
     query.value = input;
     if (!append) {
       results.value = [];
       _page = 1;
       hasMore.value = false;
+      queueResults.value = input.isEmpty ? [] : _searchQueue(input);
     }
     resultError.value = null;
-    if (input.isEmpty) {
+    if (input.isEmpty || queueResults.value.isNotEmpty) {
       searching.value = false;
+      return;
+    }
+    if (openLink != null && looksLikeLink(input)) {
+      searching.value = false;
+      await openLink(input);
       return;
     }
     searching.value = true;
@@ -243,6 +257,16 @@ class MusicController {
     } finally {
       if (!_disposed && requestId == _searchId) searching.value = false;
     }
+  }
+
+  List<QueueEntry> _searchQueue(String input) {
+    final words = input.toLowerCase().split(RegExp(r'\s+'));
+    return snapshot.value.queue.where((entry) {
+      final track = entry.track;
+      final terms = '${track.title} ${track.artist} ${track.bvid}'
+          .toLowerCase();
+      return words.every(terms.contains);
+    }).toList();
   }
 
   Future<TrackDetail> detail(String input) async =>
@@ -394,11 +418,13 @@ class MusicController {
     {'playing', 'buffering'}.contains(status.value) ? 'pause' : 'play',
   );
 
-  Future<bool> cycleMode() {
-    const modes = ['order', 'repeat_all', 'repeat_one', 'shuffle'];
-    final index = modes.indexOf(snapshot.value.mode);
-    return command('set_mode', {'mode': modes[(index + 1) % modes.length]});
-  }
+  Future<bool> setMode(String mode) => command('set_mode', {'mode': mode});
+
+  Future<bool> cycleMode() => setMode(switch (snapshot.value.mode) {
+    'repeat_one' => 'order',
+    'order' => 'shuffle',
+    _ => 'repeat_one',
+  });
 
   void dispose() {
     _disposed = true;
@@ -411,6 +437,7 @@ class MusicController {
       quality,
       error,
       loading,
+      queueResults,
       results,
       resultError,
       query,

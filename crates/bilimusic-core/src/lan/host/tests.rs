@@ -144,8 +144,9 @@ fn paired_libraries_merge_and_survive_restarts_without_starting_playback() {
     let computer = command(&host, "snapshot");
     let mobile = command(&phone, "snapshot");
     assert_eq!(queue_cids(&mobile), [3, 2, 4]);
-    assert_eq!(queue_cids(&computer), [3, 1, 2, 99, 4]);
+    assert_eq!(queue_cids(&computer), [3, 2, 99, 4]);
     assert_eq!(computer["current_id"], host_active);
+    assert_eq!(computer["current"]["track"]["cid"], 1);
     assert_eq!(computer["position_ms"], 670);
     assert_eq!(
         playlist(&computer, "旅行")["tracks"],
@@ -167,8 +168,15 @@ fn paired_libraries_merge_and_survive_restarts_without_starting_playback() {
     assert_eq!(command(&host, "lan_status")["host"]["running"], true);
     command(&phone, "lan_sync");
     assert_eq!(queue_cids(&command(&phone, "snapshot")), [3, 2, 4]);
+    let reordered = perform(
+        &host,
+        json!({"op":"move", "id":queue_id(&computer, 3), "index":1}),
+    );
+    assert_eq!(queue_cids(&reordered), [2, 3, 99, 4]);
+    assert_eq!(reordered["current_id"], host_active);
+    assert_eq!(reordered["position_ms"], 670);
     perform(&host, json!({"op":"select", "id":queue_id(&computer, 2)}));
-    assert_eq!(queue_cids(&command(&host, "snapshot")), [3, 2, 99, 4]);
+    assert_eq!(queue_cids(&command(&host, "snapshot")), [2, 3, 99, 4]);
     command(&phone, "lan_forget");
     assert_eq!(command(&host, "lan_status")["host"]["devices"], json!([]));
     assert_eq!(command(&phone, "lan_status")["computer"], Value::Null);

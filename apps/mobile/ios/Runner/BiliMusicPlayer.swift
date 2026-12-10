@@ -549,8 +549,12 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
 
 final class MusicVideoFactory: NSObject, FlutterPlatformViewFactory {
   private let audio: BiliMusicPlayer
+  private let messenger: FlutterBinaryMessenger
 
-  init(audio: BiliMusicPlayer) { self.audio = audio }
+  init(audio: BiliMusicPlayer, messenger: FlutterBinaryMessenger) {
+    self.audio = audio
+    self.messenger = messenger
+  }
 
   func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
     FlutterStandardMessageCodec.sharedInstance()
@@ -559,7 +563,9 @@ final class MusicVideoFactory: NSObject, FlutterPlatformViewFactory {
   func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
     let arguments = args as? Json ?? [:]
     return MusicVideoPlatformView(surface: MusicVideoSurface(
-      frame: frame, audio: audio, bvid: arguments["bvid"] as? String ?? "",
+      frame: frame, audio: audio,
+      sizeChannel: FlutterMethodChannel(name: "bilimusic/video/\(viewId)", binaryMessenger: messenger),
+      bvid: arguments["bvid"] as? String ?? "",
       cid: (arguments["cid"] as? NSNumber)?.int64Value ?? 0,
       loadingLabel: arguments["loading"] as? String ?? "正在加载视频…",
       retryLabel: arguments["retry"] as? String ?? "视频暂时无法播放，点按重试"
@@ -581,25 +587,34 @@ private final class MusicVideoSurface: UIView {
   private let cid: Int64
   private let loadingLabel: String
   private let retryLabel: String
+  private let sizeChannel: FlutterMethodChannel
   private let picture = AVPlayer()
   private let message = UIButton(type: .system)
   private var loader: AudioResourceLoader?
   private var itemStatus: NSKeyValueObservation?
+  private var itemSize: NSKeyValueObservation?
   private var pictureReady: NSKeyValueObservation?
   private var timer: Timer?
   private var generation = 0
   private var needsSeek = true
   private var seeking = false
+  private var aspectRatio: Double?
 
   private var pictureLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 
-  init(frame: CGRect, audio: BiliMusicPlayer, bvid: String, cid: Int64, loadingLabel: String, retryLabel: String) {
+  init(frame: CGRect, audio: BiliMusicPlayer, sizeChannel: FlutterMethodChannel, bvid: String,
+       cid: Int64, loadingLabel: String, retryLabel: String) {
     self.audio = audio
+    self.sizeChannel = sizeChannel
     self.bvid = bvid
     self.cid = cid
     self.loadingLabel = loadingLabel
     self.retryLabel = retryLabel
     super.init(frame: frame)
+    sizeChannel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "getAspectRatio" { result(self?.aspectRatio) }
+      else { result(FlutterMethodNotImplemented) }
+    }
     backgroundColor = .black
     picture.isMuted = true
     pictureLayer.videoGravity = .resizeAspect
@@ -622,6 +637,7 @@ private final class MusicVideoSurface: UIView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   deinit {
+    sizeChannel.setMethodCallHandler(nil)
     timer?.invalidate()
     loader?.close()
   }
@@ -655,6 +671,17 @@ private final class MusicVideoSurface: UIView {
           guard let self, self.picture.currentItem === item else { return }
           if item.status == .failed { self.fail() }
           if item.status == .readyToPlay { self.syncToAudio() }
+        }
+      }
+      self.itemSize = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] item, _ in
+        DispatchQueue.main.async {
+          guard let self, self.picture.currentItem === item else { return }
+          let size = item.presentationSize
+          guard size.width > 0, size.height > 0 else { return }
+          let ratio = Double(size.width / size.height)
+          guard ratio.isFinite, ratio != self.aspectRatio else { return }
+          self.aspectRatio = ratio
+          self.sizeChannel.invokeMethod("aspectRatioChanged", arguments: ratio)
         }
       }
       self.picture.replaceCurrentItem(with: item)
@@ -696,6 +723,7 @@ private final class MusicVideoSurface: UIView {
     timer?.invalidate()
     timer = nil
     itemStatus = nil
+    itemSize = nil
     picture.pause()
     picture.replaceCurrentItem(with: nil)
     loader?.close()

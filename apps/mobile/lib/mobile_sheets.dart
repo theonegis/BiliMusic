@@ -1,34 +1,44 @@
 part of 'mobile_pages.dart';
 
-Future<T?> _surfaceSheet<T>(BuildContext context, WidgetBuilder builder) =>
-    showModalBottomSheet<T>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      barrierColor: const Color(0x71101f29),
-      shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-        side: BorderSide(color: _colors(context).outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
-      builder: (context) => SurfacePanel(
-        radius: 26,
-        glass: true,
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const _SheetGrabber(),
-              Flexible(child: builder(context)),
-            ],
-          ),
+Future<T?> _surfaceSheet<T>(
+  BuildContext context,
+  WidgetBuilder builder, {
+  EdgeInsets margin = EdgeInsets.zero,
+  Key? panelKey,
+}) => showModalBottomSheet<T>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  showDragHandle: false,
+  backgroundColor: Colors.transparent,
+  elevation: 0,
+  barrierColor: const Color(0x71101f29),
+  shape: margin == EdgeInsets.zero
+      ? RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          side: BorderSide(color: _colors(context).outlineVariant),
+        )
+      : null,
+  clipBehavior: margin == EdgeInsets.zero ? Clip.antiAlias : Clip.none,
+  builder: (context) => Padding(
+    padding: margin,
+    child: SurfacePanel(
+      key: panelKey,
+      radius: 26,
+      glass: true,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _SheetGrabber(),
+            Flexible(child: builder(context)),
+          ],
         ),
       ),
-    );
+    ),
+  ),
+);
 
 class _SheetGrabber extends StatelessWidget {
   const _SheetGrabber();
@@ -75,34 +85,76 @@ Widget _sheetTitle(BuildContext context, String title, {Widget? action}) =>
       ),
     );
 
-Future<void> showQueue(
-  BuildContext context,
-  MusicController controller,
-) => _sheet(
-  context,
-  (_) => SignalBuilder(
+Future<void> showQueue(BuildContext context, MusicController controller) =>
+    _sheet(context, (_) => QueuePage(controller));
+
+class QueuePage extends StatelessWidget {
+  const QueuePage(this.controller, {super.key});
+
+  final MusicController controller;
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
       final state = controller.snapshot.value;
-      final rows = state.queue.indexed
-          .where((item) => item.$2.id != state.currentId)
-          .toList();
+      final rows = state.queue;
       return Column(
         children: [
           _sheetTitle(
             context,
             context.tr('播放列表', 'Queue'),
-            action: TextButton(
-              onPressed: state.queue.isEmpty
-                  ? null
-                  : () async {
-                      if (await _confirm(
-                        context,
-                        context.tr('清空播放列表？', 'Clear the queue?'),
-                      )) {
-                        await controller.command('clear_queue');
-                      }
-                    },
-              child: Text(context.tr('清空', 'Clear')),
+            action: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: context.tr('搜索音乐', 'Search music'),
+                  icon: const Icon(Icons.search_rounded),
+                  onPressed: () => context.push('/search'),
+                ),
+                TextButton(
+                  onPressed: state.queue.isEmpty
+                      ? null
+                      : () async {
+                          if (await _confirm(
+                            context,
+                            context.tr('清空播放列表？', 'Clear the queue?'),
+                          )) {
+                            await controller.command('clear_queue');
+                          }
+                        },
+                  child: Text(context.tr('清空', 'Clear')),
+                ),
+              ],
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 14, bottom: 8),
+              child: PopupMenuButton<String>(
+                tooltip: context.tr('播放模式', 'Playback mode'),
+                initialValue: state.mode,
+                position: PopupMenuPosition.under,
+                onSelected: controller.setMode,
+                itemBuilder: (context) => [
+                  for (final mode in ['repeat_one', 'order', 'shuffle'])
+                    CheckedPopupMenuItem(
+                      value: mode,
+                      checked: state.mode == mode,
+                      child: Text(_playModeLabel(context, mode)),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_playModeLabel(context, state.mode)),
+                      const Icon(Icons.expand_more_rounded),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
           if (state.current case final current?) ...[
@@ -129,7 +181,7 @@ Future<void> showQueue(
               padding: EdgeInsets.all(20),
               child: Text(context.tr('播放列表为空。', 'The queue is empty.')),
             )
-          else if (rows.isNotEmpty) ...[
+          else ...[
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: Padding(
@@ -142,14 +194,15 @@ Future<void> showQueue(
                 buildDefaultDragHandles: false,
                 itemCount: rows.length,
                 onReorderItem: (from, to) => controller.command('move', {
-                  'id': rows[from].$2.id,
-                  'index': rows[to].$1,
+                  'id': rows[from].id,
+                  'index': to,
                 }),
                 itemBuilder: (_, index) {
-                  final entry = rows[index].$2;
+                  final entry = rows[index];
                   return TrackRow(
                     entry.track,
                     key: ValueKey(entry.id),
+                    current: entry.id == state.currentId,
                     onTap: () => controller.command('select', {'id': entry.id}),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -172,9 +225,7 @@ Future<void> showQueue(
                               case 'down':
                                 await controller.command('move', {
                                   'id': entry.id,
-                                  'index':
-                                      rows[index + (action == 'up' ? -1 : 1)]
-                                          .$1,
+                                  'index': index + (action == 'up' ? -1 : 1),
                                 });
                             }
                           },
@@ -226,58 +277,75 @@ Future<void> showQueue(
         ],
       );
     },
-  ),
-);
+  );
+}
 
 Future<void> showDetail(
   BuildContext context,
   MusicController controller,
   TrackDetail detail,
-) => _sheet(context, (context) {
-  final tracks = detail.tracks;
-  final first = tracks.firstOrNull;
-  final index = tracks.isEmpty
-      ? 0
-      : detail.selectedIndex.clamp(0, tracks.length - 1);
-  return Column(
-    children: [
-      _sheetTitle(context, first?.title ?? context.tr('视频详情', 'Video details')),
-      if (first == null)
-        Padding(
-          padding: EdgeInsets.all(20),
-          child: Text(
-            context.tr('这个视频没有可播放的分段。', 'This video has no playable parts.'),
-          ),
-        )
-      else ...[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 9),
-          child: Row(
-            children: [
-              Expanded(child: Text(first.artist)),
-              FilledButton.icon(
-                onPressed: () => controller.play(tracks[index]),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(context.tr('播放', 'Play')),
-              ),
-            ],
+) => _surfaceSheet<void>(
+  context,
+  (context) {
+    final tracks = detail.tracks;
+    final first = tracks.firstOrNull;
+    final index = tracks.isEmpty
+        ? 0
+        : detail.selectedIndex.clamp(0, tracks.length - 1);
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.only(bottom: 10),
+      children: [
+        _sheetTitle(
+          context,
+          first?.title ?? context.tr('视频详情', 'Video details'),
+          action: IconButton(
+            tooltip: context.tr('关闭详情', 'Close details'),
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close_rounded),
           ),
         ),
-        Expanded(
-          child: ListView.builder(
-            itemCount: tracks.length,
-            itemBuilder: (context, i) => TrackRow(
-              tracks[i],
-              current: i == index,
-              onTap: () => controller.play(tracks[i]),
-              onMore: () => showTrackActions(context, controller, tracks[i]),
+        if (first == null)
+          Padding(
+            padding: EdgeInsets.all(20),
+            child: Text(
+              context.tr('这个视频没有可播放的分段。', 'This video has no playable parts.'),
+            ),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 9),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    first.artist,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: () => controller.play(tracks[index]),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: Text(context.tr('播放', 'Play')),
+                ),
+              ],
             ),
           ),
-        ),
+          for (final (i, track) in tracks.indexed)
+            TrackRow(
+              track,
+              current: i == index,
+              onTap: () => controller.play(track),
+              onMore: () => showTrackActions(context, controller, track),
+            ),
+        ],
       ],
-    ],
-  );
-});
+    );
+  },
+  margin: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+  panelKey: const ValueKey('search-detail-card'),
+);
 
 Future<void> showPlaylist(
   BuildContext context,

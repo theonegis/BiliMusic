@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Size,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonGroup, ButtonVariants},
     checkbox::Checkbox,
     input::Input,
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
@@ -22,6 +22,8 @@ use std::{cell::Cell, rc::Rc};
 const CARD_GUTTER: Pixels = px(17.);
 const SECTION_GAP: Pixels = px(16.);
 const ROW_COVER: f32 = 40.;
+const COMBO_HEIGHT: Pixels = px(30.);
+const COMBO_RADIUS: Pixels = px(6.);
 
 #[derive(Clone, Copy)]
 struct Palette {
@@ -111,91 +113,6 @@ impl Palette {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
-pub(super) fn lyric_motion_enabled() -> bool {
-    use objc::{
-        class, msg_send,
-        runtime::{BOOL, NO, Object},
-        sel, sel_impl,
-    };
-
-    // This preference is queried on the AppKit thread with the rest of the view.
-    unsafe {
-        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
-        let reduced: BOOL = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
-        reduced == NO
-    }
-}
-
-#[cfg(target_os = "windows")]
-pub(super) fn lyric_motion_enabled() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
-    };
-
-    let mut enabled = 0_i32;
-    // SPI_GETCLIENTAREAANIMATION writes a Win32 BOOL.
-    let read_preference = unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            std::ptr::from_mut(&mut enabled).cast(),
-            0,
-        )
-    };
-    read_preference != 0 && enabled != 0
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(super) fn lyric_motion_enabled() -> bool {
-    true
-}
-
-fn lyric_ambient(color: Palette, dark: bool, moving: bool) -> impl IntoElement {
-    static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let drift = if moving {
-        let elapsed = CLOCK.get_or_init(Instant::now).elapsed();
-        (elapsed.as_secs_f64() * std::f64::consts::TAU / 32.).sin() as f32
-    } else {
-        0.
-    };
-    let tint = color.tint.opacity(if dark { 0.50 } else { 0.56 });
-    let sunlight = Hsla::from(rgb(if dark { 0xffc179 } else { 0xffcd8e })).opacity(if dark {
-        0.19
-    } else {
-        0.47
-    });
-    let shade = color.shadow;
-
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            for gradient in [
-                linear_gradient(
-                    150.,
-                    linear_color_stop(tint, 0.),
-                    linear_color_stop(tint.opacity(0.), 0.84),
-                ),
-                linear_gradient(
-                    246. + 3. * drift,
-                    linear_color_stop(sunlight, 0.05 + 0.04 * drift),
-                    linear_color_stop(sunlight.opacity(0.), 0.66 + 0.04 * drift),
-                ),
-                linear_gradient(
-                    30. - 3. * drift,
-                    linear_color_stop(shade, 0.12),
-                    linear_color_stop(shade.opacity(0.), 0.64 - 0.03 * drift),
-                ),
-            ] {
-                window.paint_quad(fill(bounds, gradient));
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
 pub(crate) fn apply_component_theme(dark: bool, accent: ThemeAccent, cx: &mut App) {
     let color = Palette::new(dark, accent);
     let theme = Theme::global_mut(cx);
@@ -256,6 +173,33 @@ fn ico(path: &'static str) -> Icon {
 }
 fn label(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     Button::new(id).label(label).small().ghost().rounded(px(8.))
+}
+fn choice_group(id: &'static str, color: Palette, cx: &App) -> ButtonGroup {
+    ButtonGroup::new(id).flex_shrink_0().custom(
+        ButtonCustomVariant::new(cx)
+            .color(color.dock)
+            .foreground(color.ink)
+            .border(color.edge)
+            .hover(color.dock.blend(color.tint.opacity(0.55)))
+            .active(color.tint),
+    )
+}
+fn choice(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    selected: bool,
+    color: Palette,
+) -> Button {
+    Button::new(id)
+        .small()
+        .rounded(px(8.))
+        .h(px(30.))
+        .selected(selected)
+        .child(
+            div()
+                .text_color(if selected { color.teal } else { color.ink })
+                .child(text.into()),
+        )
 }
 fn control(
     id: impl Into<ElementId>,
@@ -520,7 +464,7 @@ impl Player {
                 ))
             })
             .when(self.lyrics_open, |view| {
-                view.child(self.full_lyrics(color, gutter, short, window, cx))
+                view.child(self.full_lyrics(color, gutter, short, cx))
             })
             .when(!self.lyrics_open, |view| {
                 view.child(
@@ -580,8 +524,19 @@ impl Player {
                                             ]
                                             .map(
                                                 |(id, text, path, page)| {
-                                                    label(id, text)
+                                                    Button::new(id)
+                                                        .small()
+                                                        .ghost()
+                                                        .rounded(px(8.))
+                                                        .h(px(28.))
                                                         .icon(ico(path))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(16.))
+                                                                .line_height(relative(1.))
+                                                                .font_weight(FontWeight::BOLD)
+                                                                .child(text),
+                                                        )
                                                         .selected(self.page == page)
                                                         .on_click(cx.listener(
                                                             move |this, _, _, cx| {
@@ -641,7 +596,6 @@ impl Player {
         color: Palette,
         gutter: Pixels,
         short: bool,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let language = self.snapshot.ui_language;
@@ -671,15 +625,9 @@ impl Player {
             .px(gutter)
             .py(px(16.))
             .gap(px(14.))
+            .overflow_hidden()
             .when(!self.video.enabled, |view| {
-                view.child(lyric_ambient(
-                    color,
-                    dark,
-                    self.wants_play
-                        && self.play_state == Playback::Playing
-                        && window.is_window_active()
-                        && lyric_motion_enabled(),
-                ))
+                view.child(crate::lyric_atmosphere::background(color.tint, dark))
             })
             .child(
                 row()
@@ -701,18 +649,19 @@ impl Player {
                     )
                     .when(track.is_some_and(|track| track.local_path.is_none()), |row| {
                         row.child(
-                            label("playback-display-lyrics", tr(language, "歌词", "Lyrics"))
-                                .selected(!self.video.enabled)
-                                .on_click(cx.listener(|player, _, _, cx| player.set_video(false, cx))),
-                        )
-                        .child(
-                            label("playback-display-video", tr(language, "视频", "Video"))
-                                .selected(self.video.enabled)
-                                .on_click(cx.listener(|player, _, _, cx| {
-                                    if !player.video.enabled {
-                                        player.set_video(true, cx);
-                                    }
-                                })),
+                            choice_group("playback-display", color, cx)
+                                .child(
+                                    choice("playback-display-lyrics", tr(language, "歌词", "Lyrics"), !self.video.enabled, color)
+                                        .on_click(cx.listener(|player, _, _, cx| player.set_video(false, cx))),
+                                )
+                                .child(
+                                    choice("playback-display-video", tr(language, "视频", "Video"), self.video.enabled, color)
+                                        .on_click(cx.listener(|player, _, _, cx| {
+                                            if !player.video.enabled {
+                                                player.set_video(true, cx);
+                                            }
+                                        })),
+                                ),
                         )
                     })
                     .when(!self.video.enabled, |row| {
@@ -730,45 +679,31 @@ impl Player {
             });
 
         if self.video.enabled {
-            let image = self.video.image.as_ref();
+            if let Some(image) = &self.video.image {
+                return lyrics_page.child(crate::video::picture_view(image.clone()));
+            }
             let error = self.video.error.as_ref();
             return lyrics_page.child(
-                color
-                    .panel()
+                column()
                     .flex_1()
                     .min_h_0()
-                    .overflow_hidden()
-                    .bg(rgb(0x090e12))
                     .items_center()
                     .justify_center()
-                    .when_some(image, |panel, image| {
-                        panel.child(
-                            img(image.clone())
-                                .size_full()
-                                .object_fit(ObjectFit::Contain),
-                        )
-                    })
+                    .gap(px(8.))
                     .when_some(error, |panel, error| {
                         panel
+                            .child(div().child(message(language, error).to_owned()))
                             .child(
-                                div()
-                                    .text_color(rgb(0xffffff))
-                                    .child(message(language, error).to_owned()),
-                            )
-                            .child(
-                                label("video-retry", tr(language, "重试", "Retry"))
-                                    .text_color(rgb(0xffffff))
-                                    .on_click(
-                                        cx.listener(|player, _, _, cx| player.set_video(true, cx)),
-                                    ),
+                                label("video-retry", tr(language, "重试", "Retry")).on_click(
+                                    cx.listener(|player, _, _, cx| player.set_video(true, cx)),
+                                ),
                             )
                     })
-                    .when(image.is_none() && error.is_none(), |panel| {
-                        panel.child(div().text_color(rgb(0xffffff)).child(tr(
-                            language,
-                            "正在加载视频…",
-                            "Loading video…",
-                        )))
+                    .when(error.is_none(), |panel| {
+                        panel.child(muted(
+                            tr(language, "正在加载视频…", "Loading video…"),
+                            color,
+                        ))
                     }),
             );
         }
@@ -1426,28 +1361,51 @@ impl Player {
             .child(
                 color.panel().p(CARD_GUTTER).child(
                     row()
-                        .flex_wrap()
-                        .gap(px(6.))
+                        .id("library-sources-scroll")
+                        .overflow_x_scroll()
                         .child(
-                            label("library-local", tr(language, "本机", "On This Device"))
-                                .selected(self.remote.source.is_none() && !self.audio_cache.open)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.selected_list = Some(LIKED_PLAYLIST_ID);
-                                    this.choose_remote_source(None, cx);
-                                })),
-                        )
-                        .child(
-                            label("library-cached", tr(language, "已缓存", "Cached"))
-                                .selected(self.audio_cache.open)
-                                .on_click(cx.listener(|this, _, _, cx| this.open_audio_cache(cx))),
-                        )
-                        .children(Source::ALL.into_iter().enumerate().map(|(index, source)| {
-                            label(("library-source", index), source.title(language))
-                                .selected(self.remote.source == Some(source))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.choose_remote_source(Some(source), cx);
-                                }))
-                        })),
+                            choice_group("library-sources", color, cx)
+                                .child(
+                                    choice(
+                                        "library-local",
+                                        tr(language, "本机", "On This Device"),
+                                        self.remote.source.is_none() && !self.audio_cache.open,
+                                        color,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.selected_list = Some(LIKED_PLAYLIST_ID);
+                                            this.choose_remote_source(None, cx);
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    choice(
+                                        "library-cached",
+                                        tr(language, "已缓存", "Cached"),
+                                        self.audio_cache.open,
+                                        color,
+                                    )
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.open_audio_cache(cx)),
+                                    ),
+                                )
+                                .children(Source::ALL.into_iter().enumerate().map(
+                                    |(index, source)| {
+                                        choice(
+                                            ("library-source", index),
+                                            source.title(language),
+                                            self.remote.source == Some(source),
+                                            color,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.choose_remote_source(Some(source), cx);
+                                            }),
+                                        )
+                                    },
+                                )),
+                        ),
                 ),
             )
             .child(match self.remote.source {
@@ -1895,27 +1853,29 @@ impl Player {
                                 .id("library-tabs")
                                 .flex()
                                 .items_center()
-                                .gap(px(5.))
                                 .overflow_x_scroll()
-                                .children(self.snapshot.playlists.iter().map(|list| {
-                                    let id = list.id;
-                                    label(
-                                        ("playlist", id as usize),
-                                        if id == LIKED_PLAYLIST_ID {
-                                            tr(language, "喜欢", "Liked").into()
-                                        } else {
-                                            list.name.clone()
-                                        },
-                                    )
-                                    .selected(self.selected_list == Some(id))
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.selected_list = Some(id);
-                                            this.library_scroll = ScrollHandle::new();
-                                            cx.notify();
-                                        },
-                                    ))
-                                })),
+                                .child(choice_group("library-playlists", color, cx).children(
+                                    self.snapshot.playlists.iter().map(|list| {
+                                        let id = list.id;
+                                        choice(
+                                            ("playlist", id as usize),
+                                            if id == LIKED_PLAYLIST_ID {
+                                                tr(language, "喜欢", "Liked").into()
+                                            } else {
+                                                list.name.clone()
+                                            },
+                                            self.selected_list == Some(id),
+                                            color,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.selected_list = Some(id);
+                                                this.library_scroll = ScrollHandle::new();
+                                                cx.notify();
+                                            }),
+                                        )
+                                    }),
+                                )),
                         ),
                 )
             })
@@ -2192,17 +2152,25 @@ impl Player {
             .when(!host.running, |panel| {
                 panel.when(host.addresses.len() > 1, |panel| {
                     panel.child(muted(tr(language, "选择手机所在网络的地址", "Choose the address on your phone’s network"), color))
-                        .child(row().flex_wrap().gap(px(6.)).children(
-                            host.addresses.iter().enumerate().map(|(index, address)| {
-                                let address = address.clone();
-                                label(("lan-address", index), address.clone())
-                                    .selected(self.lan.selected_address.as_ref() == Some(&address))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.lan.selected_address = Some(address.clone());
-                                        cx.notify();
-                                    }))
-                            }),
-                        ))
+                        .child(
+                            row().id("lan-addresses-scroll").overflow_x_scroll().child(
+                                choice_group("lan-addresses", color, cx).children(
+                                    host.addresses.iter().enumerate().map(|(index, address)| {
+                                        let address = address.clone();
+                                        choice(
+                                            ("lan-address", index),
+                                            address.clone(),
+                                            self.lan.selected_address.as_ref() == Some(&address),
+                                            color,
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.lan.selected_address = Some(address.clone());
+                                            cx.notify();
+                                        }))
+                                    }),
+                                ),
+                            ),
+                        )
                 }).child(row().child(label("lan-start", tr(language, "开启同步", "Turn On Sync"))
                     .disabled(self.lan.busy || self.lan.selected_address.is_none())
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2248,36 +2216,36 @@ impl Player {
                     .p(CARD_GUTTER)
                     .gap(px(10.))
                     .child(heading(tr(language, "外观", "Appearance")))
-                    .child(row().gap(px(5.)).children(
+                    .child(row().child(choice_group("appearance-options", color, cx).children(
                         [("system", tr(language, "跟随系统", "System")), ("light", tr(language, "浅色", "Light")), ("dark", tr(language, "深色", "Dark"))].map(
                             |(theme, name)| {
-                                label(theme, name)
-                                    .selected(self.snapshot.theme == theme)
+                                choice(theme, name, self.snapshot.theme == theme, color)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.change_theme(theme, window, cx)
                                     }))
                             },
                         ),
-                    ))
+                    )))
                     .child(self.theme_swatches(color, cx))
                     .child(heading(tr(language, "界面语言", "Interface Language")).text_size(px(14.)))
-                    .child(row().gap(px(5.)).children(
+                    .child(row().child(choice_group("language-options", color, cx).children(
                         [("lang-zh", "简体中文", UiLanguage::ZhCn), ("lang-en", "English", UiLanguage::En)]
                             .map(|(id, name, value)| {
-                                label(id, name)
-                                    .selected(language == value)
+                                choice(id, name, language == value, color)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.change_ui_language(value, window, cx)
                                     }))
                             }),
-                    ))
+                    )))
                     .when_some(self.font_picker.as_ref(), |panel, picker| {
                         panel
                             .child(heading(tr(language, "界面字体", "Interface Font")).text_size(px(14.)))
                             .child(
-                                div().w(px(285.)).h(px(30.)).child(
+                                div().w(px(285.)).max_w_full().h(COMBO_HEIGHT).child(
                                     Select::new(&picker.state)
                                         .small()
+                                        .h(COMBO_HEIGHT)
+                                        .rounded(COMBO_RADIUS)
                                         .placeholder(font_picker::system_default(language))
                                         .search_placeholder(tr(language, "搜索字体", "Search fonts"))
                                         .empty(muted(tr(language, "未找到字体", "No matching fonts"), color).p(px(8.))),
@@ -2292,18 +2260,15 @@ impl Player {
                     .gap(px(10.))
                     .child(heading(tr(language, "播放", "Playback")))
                     .child(
-                        row()
-                            .flex_wrap()
-                            .gap(px(5.))
+                        row().child(choice_group("playback-mode-options", color, cx)
                             .children(PlayMode::ALL.into_iter().enumerate().map(|(index, mode)| {
-                                label(("play-mode", index), mode.label(language))
-                                    .selected(self.snapshot.mode == mode)
+                                choice(("play-mode", index), mode.label(language), self.snapshot.mode == mode, color)
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| {
                                             this.change_mode(mode, cx)
                                         }),
                                     )
-                            })),
+                            }))),
                     )
                     .child(muted(tr(language, "自动音质优先选择当前可用、设备能播放的音频。", "Auto quality picks the best available audio your device can play."), color)),
             )
@@ -2607,7 +2572,7 @@ impl Player {
                     .min_h_0()
                     .overflow_y_scroll()
                     .gap(px(3.))
-                    .when(length > usize::from(current_index.is_some()), |list| {
+                    .when(length > 0, |list| {
                         list.child(
                             muted(tr(language, "列表中的歌曲", "Queued Tracks"), color).py(px(4.)),
                         )
@@ -2630,13 +2595,12 @@ impl Player {
                             .queue
                             .iter()
                             .enumerate()
-                            .filter(|(_, entry)| Some(entry.id) != self.snapshot.current_id)
                             .map(|(index, entry)| {
                                 self.queue_row(
                                     entry,
                                     Some(index),
                                     length,
-                                    false,
+                                    Some(entry.id) == self.snapshot.current_id,
                                     color,
                                     cx,
                                 )

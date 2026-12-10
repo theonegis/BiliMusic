@@ -2,12 +2,18 @@ import 'dart:async';
 import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:flutter/services.dart'
-    show StandardMessageCodec, SystemUiOverlayStyle;
+    show
+        MethodChannel,
+        MissingPluginException,
+        PlatformException,
+        StandardMessageCodec,
+        SystemUiOverlayStyle;
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart' show ShadDecoration, ShadInput;
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'music_controller.dart';
 import 'ui_language.dart';
@@ -112,7 +118,7 @@ class MobileShell extends StatelessWidget {
                             0,
                           ),
                           leading: const _IconTile(Icons.queue_music_rounded),
-                          title: Text(context.tr('播放列表', 'Queue')),
+                          title: Text(context.tr('待播放', 'Up next')),
                           trailing: _IconControl(
                             label: context.tr('播放第一首', 'Play the first track'),
                             icon: Icons.play_arrow_rounded,
@@ -126,9 +132,6 @@ class MobileShell extends StatelessWidget {
                       _NavigationDock(
                         index: shell.currentIndex,
                         select: shell.goBranch,
-                        openEmptyQueue: current == null && state.queue.isEmpty
-                            ? () => showQueue(context, controller)
-                            : null,
                       ),
                     ],
                   ),
@@ -143,21 +146,20 @@ class MobileShell extends StatelessWidget {
 }
 
 class _NavigationDock extends StatelessWidget {
-  const _NavigationDock({
-    required this.index,
-    required this.select,
-    this.openEmptyQueue,
-  });
+  const _NavigationDock({required this.index, required this.select});
 
   final int index;
   final ValueChanged<int> select;
-  final VoidCallback? openEmptyQueue;
 
   @override
   Widget build(BuildContext context) {
     final destinations = [
       (context.tr('首页', 'Home'), Icons.home_outlined, Icons.home_rounded),
-      (context.tr('搜索', 'Search'), Icons.search_rounded, Icons.search_rounded),
+      (
+        context.tr('播放列表', 'Queue'),
+        Icons.queue_music_rounded,
+        Icons.queue_music_rounded,
+      ),
       (
         context.tr('音乐库', 'Library'),
         Icons.library_music_outlined,
@@ -176,6 +178,7 @@ class _NavigationDock extends StatelessWidget {
           )
             Expanded(
               child: Semantics(
+                key: destination == 1 ? const ValueKey('queue-tab') : null,
                 button: true,
                 selected: index == destination,
                 child: Ink(
@@ -228,12 +231,6 @@ class _NavigationDock extends StatelessWidget {
                   ),
                 ),
               ),
-            ),
-          if (openEmptyQueue != null)
-            _IconControl(
-              label: context.tr('播放列表', 'Queue'),
-              icon: Icons.queue_music_rounded,
-              onPressed: openEmptyQueue!,
             ),
         ],
       ),
@@ -349,7 +346,7 @@ class HomePage extends StatelessWidget {
                 color: colors.primary,
                 size: 19,
               ),
-              onTap: () => context.go('/search'),
+              onTap: () => context.push('/search'),
             ),
           ),
           const SizedBox(height: 16),
@@ -359,12 +356,12 @@ class HomePage extends StatelessWidget {
             _HomeHero(
               title: context.tr('开始听歌', 'Start listening'),
               detail: context.tr(
-                '从 B 站搜索音乐，或粘贴视频链接。',
-                'Search Bilibili for music or paste a video link.',
+                '搜索播放列表和 B 站，或粘贴视频链接。',
+                'Search your queue and Bilibili, or paste a video link.',
               ),
               icon: Icons.search_rounded,
               action: context.tr('搜索音乐', 'Search music'),
-              onPressed: () => context.go('/search'),
+              onPressed: () => context.push('/search'),
             )
           else
             _HomeHero(
@@ -608,21 +605,30 @@ class SearchPage extends HookWidget {
       ++generation.value;
       opening.value = false;
       detailError.value = null;
-      return looksLikeLink(value)
-          ? open(value.trim())
-          : controller.search(value);
+      return controller.search(value, openLink: open);
     }
 
-    return SignalBuilder(
+    final searchContent = SignalBuilder(
       builder: (context) {
+        final queued = controller.queueResults.value;
         final results = controller.results.value;
         final colors = _colors(context);
         final message = detailError.value ?? controller.resultError.value;
+        Widget resultRow(Track track, VoidCallback onTap) => TrackRow(
+          track,
+          onTap: onTap,
+          action: track.canCacheAudio
+              ? _CacheAudioButton(
+                  status: controller.audioCacheStatus(track),
+                  onPressed: () =>
+                      _cacheAudioWithFeedback(context, controller, track),
+                )
+              : null,
+        );
+
         return ListView(
-          padding: _pageInsets(context),
+          padding: _pageInsets(context, top: 8),
           children: [
-            _pageTitle(context, context.tr('搜索', 'Search')),
-            const SizedBox(height: 14),
             SurfacePanel(
               radius: 15,
               emphasized: focused,
@@ -664,7 +670,8 @@ class SearchPage extends HookWidget {
               const LinearProgressIndicator(),
             if (message != null)
               _ErrorPanel(message, retry: () => submit(field.text)),
-            if (results.isEmpty &&
+            if (queued.isEmpty &&
+                results.isEmpty &&
                 message == null &&
                 !controller.searching.value &&
                 !opening.value)
@@ -672,35 +679,37 @@ class SearchPage extends HookWidget {
                 icon: Icons.travel_explore_rounded,
                 message: controller.query.value.isEmpty
                     ? context.tr(
-                        '输入关键词、视频链接或 视频编号（BV 号）。',
-                        'Enter a keyword, video link, or Bilibili video ID.',
+                        '输入歌名、歌手或 B 站视频链接。',
+                        'Enter a track title, artist, or Bilibili video link.',
                       )
                     : context.tr('没有找到符合条件的内容。', 'No results found.'),
               ),
-            if (results.isNotEmpty)
+            if (queued.isNotEmpty || results.isNotEmpty) ...[
+              Text(
+                queued.isNotEmpty
+                    ? context.tr('播放列表中的歌曲', 'Matches in your queue')
+                    : context.tr('B 站搜索结果', 'Bilibili results'),
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
               SurfacePanel(
                 child: Column(
                   children: [
+                    for (final (index, entry) in queued.indexed) ...[
+                      if (index > 0) const _TrackDivider(),
+                      resultRow(
+                        entry.track,
+                        () => controller.command('select', {'id': entry.id}),
+                      ),
+                    ],
                     for (final (index, track) in results.indexed) ...[
                       if (index > 0) const _TrackDivider(),
-                      TrackRow(
-                        track,
-                        onTap: () => open(track.bvid),
-                        action: track.canCacheAudio
-                            ? _CacheAudioButton(
-                                status: controller.audioCacheStatus(track),
-                                onPressed: () => _cacheAudioWithFeedback(
-                                  context,
-                                  controller,
-                                  track,
-                                ),
-                              )
-                            : null,
-                      ),
+                      resultRow(track, () => open(track.bvid)),
                     ],
                   ],
                 ),
               ),
+            ],
             if (controller.hasMore.value && !controller.searching.value)
               TextButton(
                 onPressed: () =>
@@ -710,6 +719,22 @@ class SearchPage extends HookWidget {
           ],
         );
       },
+    );
+    return _Atmosphere(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _ModalHeader(
+                title: context.tr('搜索', 'Search'),
+                label: context.tr('返回', 'Back'),
+              ),
+              Expanded(child: searchContent),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -755,10 +780,21 @@ class LibraryPage extends StatelessWidget {
             const SizedBox(height: 10),
           ],
           SurfacePanel(
-            child: _LibraryTile(
-              icon: Icons.download_done_rounded,
-              title: context.tr('已缓存', 'Cached'),
-              onTap: () => context.push('/audio-cache'),
+            child: Column(
+              children: [
+                _LibraryTile(
+                  icon: Icons.queue_music_rounded,
+                  title: context.tr('播放列表', 'Queue'),
+                  subtitle: context.trackCount(state.queue.length),
+                  onTap: () => context.go('/queue'),
+                ),
+                const _TrackDivider(),
+                _LibraryTile(
+                  icon: Icons.download_done_rounded,
+                  title: context.tr('已缓存', 'Cached'),
+                  onTap: () => context.push('/audio-cache'),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 21),
@@ -1001,6 +1037,7 @@ class SettingsPage extends StatelessWidget {
                       ),
                       const SizedBox(height: 9),
                       SurfacePanel(
+                        key: const ValueKey('appearance-mode-card'),
                         child: Column(
                           children: [
                             for (final (index, item) in options.indexed) ...[
@@ -1112,7 +1149,7 @@ class _ThemeAccentPicker extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Wrap(
           spacing: 10,
@@ -1132,80 +1169,93 @@ class _ThemeAccentPicker extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         SurfacePanel(
+          key: const ValueKey('theme-accent-card'),
           child: Padding(
             padding: const EdgeInsets.all(10),
-            child: Wrap(
-              spacing: 5,
-              runSpacing: 5,
-              children: [
-                for (final option in ThemeAccent.values)
-                  Semantics(
-                    button: true,
-                    selected: option == selected,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        if (option != selected) onSelect(option);
-                      },
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 68),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 5,
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              DecoratedBox(
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: option == selected
-                                        ? colors.primary
-                                        : Colors.transparent,
-                                    width: 2,
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(3),
-                                  child: DecoratedBox(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                const gap = 5.0;
+                final columns = ((constraints.maxWidth + gap) / (68 + gap))
+                    .floor()
+                    .clamp(1, ThemeAccent.values.length);
+                final width =
+                    (constraints.maxWidth - gap * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final option in ThemeAccent.values)
+                      Semantics(
+                        button: true,
+                        selected: option == selected,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            if (option != selected) onSelect(option);
+                          },
+                          child: SizedBox(
+                            width: width,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 5,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  DecoratedBox(
                                     decoration: BoxDecoration(
-                                      color: option.color,
-                                      borderRadius: BorderRadius.circular(6),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: option == selected
+                                            ? colors.primary
+                                            : Colors.transparent,
+                                        width: 2,
+                                      ),
                                     ),
-                                    child: SizedBox.square(
-                                      dimension: 36,
-                                      child: option == selected
-                                          ? Icon(
-                                              Icons.check_rounded,
-                                              size: 20,
-                                              color:
-                                                  ThemeData.estimateBrightnessForColor(
-                                                        option.color,
-                                                      ) ==
-                                                      Brightness.dark
-                                                  ? Colors.white
-                                                  : Colors.black,
-                                            )
-                                          : null,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(3),
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: option.color,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                        ),
+                                        child: SizedBox.square(
+                                          dimension: 36,
+                                          child: option == selected
+                                              ? Icon(
+                                                  Icons.check_rounded,
+                                                  size: 20,
+                                                  color:
+                                                      ThemeData.estimateBrightnessForColor(
+                                                            option.color,
+                                                          ) ==
+                                                          Brightness.dark
+                                                      ? Colors.white
+                                                      : Colors.black,
+                                                )
+                                              : null,
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    option.label(context),
+                                    style: theme.textTheme.labelMedium,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                option.label(context),
-                                style: theme.textTheme.labelMedium,
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ),

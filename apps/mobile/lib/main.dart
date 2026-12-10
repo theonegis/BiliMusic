@@ -49,8 +49,8 @@ class BiliMusicApp extends HookWidget {
               StatefulShellBranch(
                 routes: [
                   GoRoute(
-                    path: '/search',
-                    builder: (_, _) => SearchPage(controller),
+                    path: '/queue',
+                    builder: (_, _) => QueuePage(controller),
                   ),
                 ],
               ),
@@ -64,6 +64,7 @@ class BiliMusicApp extends HookWidget {
               ),
             ],
           ),
+          GoRoute(path: '/search', builder: (_, _) => SearchPage(controller)),
           GoRoute(
             path: '/playing',
             builder: (_, _) => NowPlayingPage(controller),

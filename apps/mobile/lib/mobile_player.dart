@@ -358,12 +358,7 @@ class _PlayerControls extends StatelessWidget {
       runSpacing: 8,
       children: [
         _IconControl(
-          label: switch (mode) {
-            'repeat_one' => context.tr('单曲循环', 'Repeat one'),
-            'repeat_all' => context.tr('列表循环', 'Repeat all'),
-            'shuffle' => context.tr('随机播放', 'Shuffle'),
-            _ => context.tr('顺序播放', 'Play in order'),
-          },
+          label: _playModeLabel(context, mode),
           icon: switch (mode) {
             'repeat_one' => Icons.repeat_one_rounded,
             'repeat_all' => Icons.repeat_rounded,
@@ -395,3 +390,10 @@ class _PlayerControls extends StatelessWidget {
     ),
   );
 }
+
+String _playModeLabel(BuildContext context, String mode) => switch (mode) {
+  'repeat_one' => context.tr('单曲循环', 'Repeat one'),
+  'repeat_all' => context.tr('列表循环', 'Repeat all'),
+  'shuffle' => context.tr('列表随机播放', 'Shuffle'),
+  _ => context.tr('列表顺序播放', 'Play in order'),
+};

@@ -12,6 +12,8 @@ mod font_picker;
 mod lan_sync;
 mod login;
 mod login_qr;
+mod lyric_atmosphere;
+mod media_session;
 mod mini;
 mod model;
 mod remote_library;
@@ -37,6 +39,7 @@ use model::{
     SearchResult, ServiceError, Snapshot, Track, call,
 };
 use serde_json::{Value, json};
+use souvlaki::{MediaControlEvent, SeekDirection};
 use std::{
     path::PathBuf,
     sync::{
@@ -91,6 +94,7 @@ enum Startup {
 }
 
 enum Reply {
+    MediaControl(MediaControlEvent),
     Auth(login::Reply),
     Lan(u64, Result<lan_sync::LanStatus, ServiceError>),
     Remote(u64, Result<remote_library::ResultData, ServiceError>),
@@ -144,6 +148,7 @@ struct Player {
     lyric_importing: bool,
     window_poll: Option<gpui::Task<()>>,
     audio: audio::Audio,
+    media_session: media_session::MediaSession,
     snapshot: Snapshot,
     search_input: Entity<InputState>,
     name_input: Entity<InputState>,
@@ -183,6 +188,8 @@ struct Player {
     error_is_playback: bool,
     tx: mpsc::Sender<Reply>,
     rx: mpsc::Receiver<Reply>,
+    #[cfg(target_os = "macos")]
+    _native_caption: Option<chrome::NativeControls>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -222,7 +229,7 @@ impl Player {
                 .min(0.)
                 .max(100.)
                 .step(1.)
-                .default_value(72.)
+                .default_value(audio::DEFAULT_VOLUME * 100.)
         });
         let (tx, rx) = mpsc::channel();
         let mut player = Self {
@@ -243,6 +250,7 @@ impl Player {
             lyric_importing: false,
             window_poll: None,
             audio,
+            media_session: media_session::MediaSession::default(),
             snapshot,
             search_input,
             name_input,
@@ -282,6 +290,8 @@ impl Player {
             error_is_playback: false,
             tx,
             rx,
+            #[cfg(target_os = "macos")]
+            _native_caption: None,
             _subscriptions: Vec::new(),
         };
         player.load_audio_cache(cx);
@@ -296,12 +306,20 @@ impl Player {
     }
 
     fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "windows")]
+        {
+            self.media_session = media_session::MediaSession::default();
+        }
         sync_theme(&self.snapshot, window, cx);
         let language = self.snapshot.ui_language;
         sync_locale(language, cx);
         self.font_picker = None;
+        #[cfg(target_os = "macos")]
+        {
+            self._native_caption =
+                (!self.mini.active()).then(|| chrome::NativeControls::new(window));
+        }
         if !self.mini.active() {
-            chrome::configure(window);
             self.font_picker = Some(FontPicker::new(&self.snapshot, window, cx));
         }
         if self.window_poll.is_some() && !self.mini.active() {
@@ -362,17 +380,19 @@ impl Player {
             ),
             cx.subscribe(&self.volume_slider, |this, _, event: &SliderEvent, cx| {
                 let SliderEvent::Change(value) = event;
-                this.audio.volume(value.start() / 100.);
-                this.volume_hint_until = Some(Instant::now() + Duration::from_millis(1200));
-                cx.notify();
+                this.set_volume(value.start() / 100., cx);
             }),
         ];
         #[cfg(target_os = "macos")]
         if !self.mini.active() {
             self._subscriptions
-                .push(cx.observe_window_activation(window, |_, _, cx| cx.notify()));
+                .push(cx.observe_window_activation(window, |_, window, _| {
+                    chrome::NativeControls::after_layout(window);
+                }));
             self._subscriptions
-                .push(cx.observe_window_bounds(window, |_, window, _| chrome::configure(window)));
+                .push(cx.observe_window_bounds(window, |_, window, _| {
+                    chrome::NativeControls::after_layout(window);
+                }));
         }
         self.window_poll = Some(cx.spawn_in(window, async |view, cx| {
             let mut delay = Duration::from_millis(100);
@@ -639,13 +659,20 @@ impl Player {
     }
 
     fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.snapshot.current_id.is_none() {
-            if let Some(entry) = self.snapshot.queue.first() {
-                self.change_selection(json!({"op":"select","id":entry.id}), true, true, window, cx);
-            }
+        self.set_playing(!self.wants_play, window, cx);
+    }
+
+    fn set_playing(&mut self, playing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.wants_play == playing {
             return;
         }
-        if self.wants_play {
+        if playing {
+            if self.snapshot.current_id.is_some() {
+                self.start_playback(cx);
+            } else if let Some(entry) = self.snapshot.queue.first() {
+                self.change_selection(json!({"op":"select","id":entry.id}), true, true, window, cx);
+            }
+        } else {
             self.wants_play = false;
             self.audio.set_playing(false);
             if self.current_loaded {
@@ -653,9 +680,72 @@ impl Player {
             }
             self.flush(true);
             cx.notify();
-        } else {
-            self.start_playback(cx);
         }
+    }
+
+    fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
+        self.audio.volume(volume);
+        #[cfg(target_os = "linux")]
+        self.media_session.volume(volume);
+        self.volume_hint_until = Some(Instant::now() + Duration::from_millis(1200));
+        cx.notify();
+    }
+
+    fn apply_media_control(
+        &mut self,
+        event: MediaControlEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MediaControlEvent::Play => self.set_playing(true, window, cx),
+            MediaControlEvent::Pause | MediaControlEvent::Stop => {
+                self.set_playing(false, window, cx);
+            }
+            MediaControlEvent::Toggle => self.toggle_playback(window, cx),
+            MediaControlEvent::Next | MediaControlEvent::Previous => {
+                if self.snapshot.current_id.is_some() {
+                    let operation = if event == MediaControlEvent::Next {
+                        "next"
+                    } else {
+                        "previous"
+                    };
+                    self.change_selection(json!({"op":operation}), true, true, window, cx);
+                }
+            }
+            MediaControlEvent::SetPosition(position) => {
+                self.seek(ratio(duration_ms(position.0), self.duration), cx);
+            }
+            MediaControlEvent::Seek(direction) => {
+                self.seek_from_media(direction, Duration::from_secs(5), cx);
+            }
+            MediaControlEvent::SeekBy(direction, offset) => {
+                self.seek_from_media(direction, offset, cx)
+            }
+            MediaControlEvent::SetVolume(level) if level.is_finite() => {
+                let level = level.clamp(0., 1.) as f32;
+                self.volume_slider
+                    .update(cx, |slider, cx| slider.set_value(level * 100., window, cx));
+                self.set_volume(level, cx);
+            }
+            MediaControlEvent::Raise => window.activate_window(),
+            MediaControlEvent::Quit => cx.quit(),
+            _ => {}
+        }
+    }
+
+    fn seek_from_media(
+        &mut self,
+        direction: SeekDirection,
+        offset: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = duration_ms(offset);
+        let position = match direction {
+            SeekDirection::Forward => self.position.saturating_add(offset),
+            SeekDirection::Backward => self.position.saturating_sub(offset),
+        };
+        self.seek(ratio(position, self.duration), cx);
     }
 
     fn record_play(&mut self, cx: &mut Context<Self>) {
@@ -997,6 +1087,7 @@ impl Player {
         self.poll_lan(cx);
         for reply in self.rx.try_iter().collect::<Vec<_>>() {
             match reply {
+                Reply::MediaControl(event) => self.apply_media_control(event, window, cx),
                 Reply::Lan(generation, result) => self.receive_lan(generation, result, cx),
                 Reply::Remote(generation, result) => {
                     self.receive_remote(generation, result, window, cx);
@@ -1128,19 +1219,21 @@ impl Player {
         if self.video.enabled && self.video.poll(self.video_position(), window, cx) {
             cx.notify();
         }
-        if self.lyrics_open
-            && !self.video.enabled
-            && !self.mini.active()
-            && self.wants_play
-            && self.play_state == Playback::Playing
-            && window.is_window_active()
-            && views::lyric_motion_enabled()
-        {
-            cx.notify();
-        }
+        self.media_session.publish(
+            window,
+            &self.tx,
+            self.snapshot.current(),
+            self.wants_play,
+            self.position,
+            self.duration,
+        );
         self.follow_lyrics(cx);
         self.flush(false);
     }
+}
+
+fn duration_ms(value: Duration) -> i64 {
+    value.as_millis().min(i64::MAX as u128) as i64
 }
 
 fn is_video_input(input: &str) -> bool {

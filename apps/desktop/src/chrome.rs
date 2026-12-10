@@ -2,7 +2,7 @@ use super::*;
 use gpui::{Background, IntoElement, MouseButton, WindowControlArea, div, rgb};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, tooltip::Tooltip};
 
-const TRAFFIC_LIGHTS: &str = "traffic-lights";
+const MAC_CAPTION_HEIGHT: f32 = 36.;
 
 struct CaptionPress(bool);
 
@@ -36,34 +36,22 @@ impl Control {
         }
     }
 
-    fn icon(self, mac: bool, expanded: bool) -> IconName {
+    fn icon(self, expanded: bool) -> IconName {
         match self {
             Self::Close => IconName::WindowClose,
             Self::Minimize => IconName::WindowMinimize,
-            Self::Zoom if mac && expanded => IconName::Minimize,
-            Self::Zoom if mac => IconName::Maximize,
             Self::Zoom if expanded => IconName::WindowRestore,
             Self::Zoom => IconName::WindowMaximize,
         }
     }
 
-    fn label(self, language: UiLanguage, mac: bool, expanded: bool) -> &'static str {
+    fn label(self, language: UiLanguage, expanded: bool) -> &'static str {
         match self {
             Self::Close => tr(language, "关闭窗口", "Close Window"),
             Self::Minimize => tr(language, "最小化", "Minimize"),
-            Self::Zoom if mac && expanded => tr(language, "退出全屏", "Exit Full Screen"),
-            Self::Zoom if mac => tr(language, "进入全屏", "Enter Full Screen"),
             Self::Zoom if expanded => tr(language, "还原窗口", "Restore Window"),
             Self::Zoom => tr(language, "最大化", "Maximize"),
         }
-    }
-
-    fn tint(self) -> gpui::Rgba {
-        rgb(match self {
-            Self::Close => 0xff5f57,
-            Self::Minimize => 0xfebc2e,
-            Self::Zoom => 0x28c840,
-        })
     }
 }
 
@@ -133,32 +121,10 @@ pub(super) fn title_bar(
         }
     }
 
-    let order = if mac {
-        [Control::Close, Control::Minimize, Control::Zoom]
-    } else {
-        [Control::Minimize, Control::Zoom, Control::Close]
-    };
-    let buttons = div()
-        .group(TRAFFIC_LIGHTS)
-        .flex()
-        .items_center()
-        .h_full()
-        .flex_shrink_0()
-        .when(mac, |group| group.pl(px(9.)).gap(px(1.)))
-        .when(!mac && !windows, |group| group.pr(px(6.)).gap(px(4.)))
-        .children(order.into_iter().filter_map(|action| {
-            let available = match action {
-                Control::Close => true,
-                Control::Minimize => controls.minimize,
-                Control::Zoom => mac || controls.maximize || window.is_fullscreen(),
-            };
-            available.then(|| caption_button(action, language, window, cx))
-        }));
-
     let bar = div()
         .flex()
         .w_full()
-        .h(px(if windows { 34. } else { 36. }))
+        .h(px(if windows { 34. } else { MAC_CAPTION_HEIGHT }))
         .flex_shrink_0()
         .when(windows && !window.is_maximized(), |bar| bar.py(px(3.)))
         .items_center()
@@ -166,10 +132,29 @@ pub(super) fn title_bar(
         .border_b_1()
         .border_color(cx.theme().title_bar_border);
     if mac {
-        bar.child(buttons).child(drag_area)
-    } else {
-        bar.child(drag_area).child(buttons)
+        return bar.pl(px(80.)).child(drag_area);
     }
+
+    let buttons = div()
+        .flex()
+        .items_center()
+        .h_full()
+        .flex_shrink_0()
+        .when(!windows, |group| group.pr(px(6.)).gap(px(4.)))
+        .children(
+            [Control::Minimize, Control::Zoom, Control::Close]
+                .into_iter()
+                .filter_map(|action| {
+                    let available = match action {
+                        Control::Close => true,
+                        Control::Minimize => controls.minimize,
+                        Control::Zoom => controls.maximize || window.is_fullscreen(),
+                    };
+                    available.then(|| caption_button(action, language, window, cx))
+                }),
+        );
+
+    bar.child(drag_area).child(buttons)
 }
 
 fn caption_button(
@@ -178,11 +163,10 @@ fn caption_button(
     window: &Window,
     cx: &mut Context<Player>,
 ) -> impl IntoElement + use<> {
-    let mac = cfg!(target_os = "macos");
     let windows = cfg!(target_os = "windows");
     let native_buttons = windows && !window.is_fullscreen();
-    let expanded = window.is_fullscreen() || (!mac && window.is_maximized());
-    let label = action.label(language, mac, expanded);
+    let expanded = window.is_fullscreen() || window.is_maximized();
+    let label = action.label(language, expanded);
     let button = div()
         .id(action.id())
         .flex()
@@ -190,38 +174,9 @@ fn caption_button(
         .items_center()
         .justify_center()
         .tooltip(move |window, cx| Tooltip::new(label).build(window, cx));
-    let icon = Icon::new(action.icon(mac, expanded)).with_size(px(if mac { 9. } else { 13. }));
+    let icon = Icon::new(action.icon(expanded)).with_size(px(13.));
 
-    let button = if mac {
-        let tint = if window.is_window_active() {
-            action.tint()
-        } else {
-            rgb(if cx.theme().mode == ThemeMode::Dark {
-                0x6d7578
-            } else {
-                0xb9c4c6
-            })
-        };
-        button.w(px(19.)).h_full().child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(13.))
-                .rounded_full()
-                .bg(tint)
-                .child(
-                    div()
-                        .flex()
-                        .size_full()
-                        .items_center()
-                        .justify_center()
-                        .opacity(0.)
-                        .group_hover(TRAFFIC_LIGHTS, |style| style.opacity(1.))
-                        .child(icon.text_color(rgb(0x402c26))),
-                ),
-        )
-    } else if windows {
+    let button = if windows {
         let close_hover = matches!(action, Control::Close);
         let hover = cx.theme().secondary;
         button
@@ -249,44 +204,137 @@ fn caption_button(
     };
 
     button.when(!native_buttons, |button| {
-        button.on_click(cx.listener(
-            move |player, event: &gpui::ClickEvent, window, _| match action {
-                Control::Close => {
-                    player.flush(true);
-                    window.remove_window();
-                }
-                Control::Minimize => window.minimize_window(),
-                Control::Zoom if mac && event.modifiers().alt => window.zoom_window(),
-                Control::Zoom if mac || window.is_fullscreen() => window.toggle_fullscreen(),
-                Control::Zoom => window.zoom_window(),
-            },
-        ))
+        button.on_click(cx.listener(move |player, _, window, _| match action {
+            Control::Close => {
+                player.flush(true);
+                window.remove_window();
+            }
+            Control::Minimize => window.minimize_window(),
+            Control::Zoom if window.is_fullscreen() => window.toggle_fullscreen(),
+            Control::Zoom => window.zoom_window(),
+        }))
     })
 }
 
-pub(super) fn configure(window: &Window) {
-    #[cfg(target_os = "macos")]
-    if let Some(native) = mini::appkit_window(window) {
-        use objc::{
-            Message,
-            runtime::{Object, Sel, YES},
-        };
+#[cfg(target_os = "macos")]
+pub(super) use macos::NativeControls;
 
-        // Keep the titled NSWindow and its system actions while GPUI paints the controls.
-        for kind in [0_usize, 1, 2] {
+#[cfg(target_os = "macos")]
+#[allow(deprecated, unexpected_cfgs)]
+mod macos {
+    use super::*;
+    use block::ConcreteBlock;
+    use cocoa::{
+        appkit::{NSWindowButton, NSWindowStyleMask},
+        base::{id, nil},
+        foundation::{NSAutoreleasePool, NSPoint, NSRect, NSString},
+    };
+    use objc::{class, msg_send, sel, sel_impl};
+
+    pub(crate) struct NativeControls {
+        tokens: Vec<id>,
+    }
+
+    impl NativeControls {
+        pub(crate) fn new(window: &Window) -> Self {
+            let mut tokens = Vec::new();
+            let Some(native) = mini::appkit_window(window) else {
+                return Self { tokens };
+            };
+
+            // The window and layout notifications belong to GPUI's AppKit thread.
             unsafe {
-                let button = (*native).send_message::<_, *mut Object>(
-                    Sel::register("standardWindowButton:"),
-                    (kind,),
-                );
-                if let Ok(button) = button
-                    && let Some(button) = button.as_ref()
-                {
-                    let _: Result<(), _> = button.send_message(Sel::register("setHidden:"), (YES,));
+                let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
+                for notification in [
+                    "NSWindowDidBecomeKeyNotification",
+                    "NSWindowDidResizeNotification",
+                    "NSWindowDidDeminiaturizeNotification",
+                    "NSWindowDidExitFullScreenNotification",
+                ] {
+                    let name = NSString::alloc(nil).init_str(notification);
+                    let callback = ConcreteBlock::new(|notification: id| {
+                        let native: id = msg_send![notification, object];
+                        align(native);
+                    })
+                    .copy();
+                    let token: id = msg_send![center, addObserverForName:name object:native queue:nil usingBlock:&*callback];
+                    let _: () = msg_send![name, release];
+                    if token != nil {
+                        tokens.push(msg_send![token, retain]);
+                    }
                 }
+                align(native);
+            }
+
+            Self { tokens }
+        }
+
+        pub(crate) fn after_layout(window: &Window) {
+            window.on_next_frame(|window, _| {
+                // AppKit can finish restoring its button positions after the window callback.
+                window.on_next_frame(|window, _| {
+                    if let Some(native) = mini::appkit_window(window) {
+                        unsafe { align(native) };
+                    }
+                });
+            });
+        }
+    }
+
+    impl Drop for NativeControls {
+        fn drop(&mut self) {
+            unsafe {
+                let pool = NSAutoreleasePool::new(nil);
+                let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
+                for token in self.tokens.drain(..) {
+                    let _: () = msg_send![center, removeObserver:token];
+                    let _: () = msg_send![token, release];
+                }
+                let _: () = msg_send![pool, drain];
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = window;
+
+    unsafe fn align(native: id) {
+        // AppKit owns fullscreen titlebar layout and keeps the live views valid here.
+        unsafe {
+            if native == nil {
+                return;
+            }
+            let style: u64 = msg_send![native, styleMask];
+            if style & NSWindowStyleMask::NSFullScreenWindowMask.bits() != 0 {
+                return;
+            }
+            let content: id = msg_send![native, contentView];
+            if content == nil {
+                return;
+            }
+            let bounds: NSRect = msg_send![content, bounds];
+            for (index, kind) in [
+                NSWindowButton::NSWindowCloseButton,
+                NSWindowButton::NSWindowMiniaturizeButton,
+                NSWindowButton::NSWindowZoomButton,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let button: id = msg_send![native, standardWindowButton:kind];
+                if button == nil {
+                    continue;
+                }
+                let parent: id = msg_send![button, superview];
+                if parent == nil {
+                    continue;
+                }
+                let frame: NSRect = msg_send![button, frame];
+                let target = NSPoint::new(
+                    bounds.origin.x + 12. + 23. * index as f64,
+                    bounds.origin.y + bounds.size.height
+                        - (f64::from(MAC_CAPTION_HEIGHT) + frame.size.height) * 0.5,
+                );
+                let origin: NSPoint = msg_send![parent, convertPoint:target fromView:content];
+                let _: () = msg_send![button, setFrameOrigin:origin];
+            }
+        }
+    }
 }

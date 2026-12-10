@@ -1,6 +1,8 @@
 use crate::model::{ServiceError, Track, call};
 use bilimusic_core::Engine;
-use gpui::{App, RenderImage};
+use gpui::{
+    App, Bounds, Corners, IntoElement, Pixels, RenderImage, Styled, canvas, point, px, size,
+};
 use image::{Frame, RgbaImage};
 use mp4_track::{Codec, Mp4Reader, TrackKind};
 use openh264::{
@@ -34,6 +36,60 @@ const MAX_FRAME_BYTES: u32 = 2 * 1024 * 1024;
 
 type VideoResult<T> = Result<T, Box<dyn std::error::Error>>;
 type FrameUpdate = Result<Arc<RenderImage>, String>;
+
+pub(super) fn picture_view(image: Arc<RenderImage>) -> impl IntoElement {
+    let pixels = image.size(0);
+    let aspect = pixels.width.0 as f32 / pixels.height.0 as f32;
+    canvas(
+        |_, _, _| (),
+        move |available, _, window, _| {
+            let frame = fit_picture(available, aspect);
+            if !frame.is_empty() {
+                let radius = px(6.).min(frame.size.width.min(frame.size.height) * 0.5);
+                let _ = window.paint_image(frame, Corners::all(radius), image, 0, false);
+            }
+        },
+    )
+    .flex_1()
+    .min_h_0()
+    .w_full()
+}
+
+fn fit_picture(available: Bounds<Pixels>, aspect: f32) -> Bounds<Pixels> {
+    let width = available.size.width.min(available.size.height * aspect);
+    let height = width / aspect;
+    Bounds::new(
+        available.origin
+            + point(
+                (available.size.width - width) * 0.5,
+                (available.size.height - height) * 0.5,
+            ),
+        size(width, height),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_frame_fits_available_space_in_both_orientations() {
+        let wide = Bounds::new(point(px(20.), px(40.)), size(px(960.), px(640.)));
+        assert_eq!(
+            fit_picture(wide, 2.),
+            Bounds::new(point(px(20.), px(120.)), size(px(960.), px(480.)))
+        );
+        assert_eq!(
+            fit_picture(wide, 0.5),
+            Bounds::new(point(px(340.), px(40.)), size(px(320.), px(640.)))
+        );
+        let narrow = Bounds::new(wide.origin, size(px(240.), px(640.)));
+        assert_eq!(
+            fit_picture(narrow, 0.5),
+            Bounds::new(point(px(20.), px(120.)), size(px(240.), px(480.)))
+        );
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Video {
@@ -255,7 +311,7 @@ fn picture_decoder(config: &[u8]) -> VideoResult<Decoder> {
 
 fn render_image(picture: &DecodedYUV<'_>) -> VideoResult<Arc<RenderImage>> {
     let (width, height) = picture.dimensions();
-    if !(1..=1920).contains(&width) || !(1..=1080).contains(&height) {
+    if !(1..=1080).contains(&width.min(height)) || width.max(height) > 1920 {
         return Err("Unsupported video size".into());
     }
     let mut rgba = vec![0; width * height * 4];

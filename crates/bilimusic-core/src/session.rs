@@ -157,6 +157,7 @@ impl Session {
                 if let Some(track) = self.current_track() {
                     self.position_ms = clamp_position(position_ms, track.duration_ms);
                 }
+                self.deduplicate_queue();
                 self.reset_shuffle();
             }
             Request::AppendTracks { tracks, .. } => {
@@ -199,7 +200,14 @@ impl Session {
             Request::Move { id, index } => {
                 let from = self.queue_index(id)?;
                 let entry = self.queue.remove(from);
-                self.queue.insert(index.min(self.queue.len()), entry);
+                let to = self
+                    .queue
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| Some(entry.id) != self.detached_queue_id)
+                    .nth(index)
+                    .map_or(self.queue.len(), |(index, _)| index);
+                self.queue.insert(to, entry);
             }
             Request::ClearQueue => {
                 self.queue.clear();
@@ -385,6 +393,7 @@ impl Session {
         }
         restore_private(&mut queue, local);
         self.queue = queue;
+        self.deduplicate_queue();
 
         let mut playlists = std::mem::take(&mut self.playlists);
         let favorite_index = playlists.iter().position(|list| list.id == FAVORITES_ID);
@@ -449,11 +458,51 @@ impl Session {
         })
     }
 
-    fn append(&mut self, track: Track) {
-        if self.queued_track_index(&track).is_none() {
-            let entry = self.entry(track);
-            self.queue.push(entry);
+    pub(crate) fn deduplicate_queue(&mut self) -> bool {
+        let length = self.queue.len();
+        let mut positions = HashMap::<_, usize>::new();
+        let mut kept = Vec::<QueueEntry>::with_capacity(length);
+        for entry in std::mem::take(&mut self.queue) {
+            if Some(entry.id) == self.detached_queue_id {
+                kept.push(entry);
+                continue;
+            }
+            let key = track_key(&entry.track);
+            let Some(&index) = positions.get(&key) else {
+                positions.insert(key, kept.len());
+                kept.push(entry);
+                continue;
+            };
+            let removed = if Some(entry.id) == self.current_id {
+                std::mem::replace(&mut kept[index], entry)
+            } else {
+                entry
+            };
+            if let Some(temporary) = self.temporary.as_mut()
+                && temporary.resume_after == Some(removed.id)
+            {
+                temporary.resume_after = Some(kept[index].id);
+            }
+            self.shuffle.forget(removed.id);
         }
+        self.queue = kept;
+        self.queue.len() != length
+    }
+
+    fn append(&mut self, track: Track) {
+        if self.queued_track_index(&track).is_some() {
+            return;
+        }
+        if self.detached_queue_id.is_some()
+            && self
+                .current_track()
+                .is_some_and(|current| current.matches(&track.bvid, track.cid))
+        {
+            self.detached_queue_id = None;
+            return;
+        }
+        let entry = self.entry(track);
+        self.queue.push(entry);
     }
 
     fn play_now(&mut self, track: Track, position_ms: i64) -> Result<(), CoreError> {
@@ -663,8 +712,13 @@ impl Session {
     }
 
     pub(crate) fn public_snapshot(&self) -> serde_json::Value {
+        let queue: Vec<_> = self
+            .queue
+            .iter()
+            .filter(|entry| Some(entry.id) != self.detached_queue_id)
+            .collect();
         serde_json::json!({
-            "queue": self.queue, "current_id": self.current_id, "position_ms": self.position_ms,
+            "queue": queue, "current_id": self.current_id, "position_ms": self.position_ms,
             "current": self.current_entry(),
             "next_list_id": self.temporary.as_ref().and_then(|_| self.next_in_order()),
             "mode": self.mode, "history": self.history, "playlists": self.playlists,

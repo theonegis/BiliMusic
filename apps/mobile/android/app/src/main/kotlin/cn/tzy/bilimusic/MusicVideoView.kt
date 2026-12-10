@@ -18,6 +18,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
@@ -25,12 +27,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @UnstableApi
-internal class MusicVideoFactory(private val audio: BiliMusicPlayer) :
+internal class MusicVideoFactory(
+    private val audio: BiliMusicPlayer,
+    private val messenger: BinaryMessenger,
+) :
     PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         val arguments = args as? Map<*, *>
         return MusicVideoView(
-            context, audio, arguments?.get("bvid") as? String ?: "",
+            context, audio, MethodChannel(messenger, "bilimusic/video/$viewId"),
+            arguments?.get("bvid") as? String ?: "",
             (arguments?.get("cid") as? Number)?.toLong() ?: 0L,
             arguments?.get("loading") as? String ?: "正在加载视频…",
             arguments?.get("retry") as? String ?: "视频暂时无法播放，点按重试",
@@ -42,6 +48,7 @@ internal class MusicVideoFactory(private val audio: BiliMusicPlayer) :
 private class MusicVideoView(
     context: Context,
     private val audio: BiliMusicPlayer,
+    private val sizeChannel: MethodChannel,
     private val bvid: String,
     private val cid: Long,
     private val loadingLabel: String,
@@ -59,7 +66,7 @@ private class MusicVideoView(
         addView(surface, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
         addView(message, FrameLayout.LayoutParams(-1, -1))
     }
-    private var aspect = 16f / 9
+    private var aspect: Float? = null
     private var disposed = false
     private var needsSeek = true
     private var video: ExoPlayer? = null
@@ -71,6 +78,10 @@ private class MusicVideoView(
     }
 
     init {
+        sizeChannel.setMethodCallHandler { call, result ->
+            if (call.method == "getAspectRatio") result.success(aspect?.toDouble())
+            else result.notImplemented()
+        }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
         message.setOnClickListener { if (video == null && !disposed) load() }
         load()
@@ -80,6 +91,7 @@ private class MusicVideoView(
 
     override fun dispose() {
         disposed = true
+        sizeChannel.setMethodCallHandler(null)
         stop()
     }
 
@@ -108,9 +120,12 @@ private class MusicVideoView(
             picture.setVideoTextureView(surface)
             picture.addListener(object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
-                    if (videoSize.height == 0) return
-                    aspect = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height
+                    if (disposed || video !== picture || videoSize.height <= 0) return
+                    val ratio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                    if (!ratio.isFinite() || ratio <= 0 || ratio == aspect) return
+                    aspect = ratio
                     fit()
+                    sizeChannel.invokeMethod("aspectRatioChanged", ratio.toDouble())
                 }
 
                 override fun onRenderedFirstFrame() { message.visibility = View.GONE }
@@ -145,9 +160,10 @@ private class MusicVideoView(
     }
 
     private fun fit() {
-        if (root.width <= 0 || root.height <= 0 || !aspect.isFinite() || aspect <= 0) return
-        val width = minOf(root.width, (root.height * aspect).roundToInt())
-        val height = minOf(root.height, (width / aspect).roundToInt())
+        val ratio = aspect ?: return
+        if (root.width <= 0 || root.height <= 0) return
+        val width = minOf(root.width, (root.height * ratio).roundToInt().coerceAtLeast(1))
+        val height = minOf(root.height, (width / ratio).roundToInt().coerceAtLeast(1))
         val layout = surface.layoutParams as FrameLayout.LayoutParams
         if (layout.width == width && layout.height == height) return
         surface.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.CENTER)

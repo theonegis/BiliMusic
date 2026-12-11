@@ -29,15 +29,15 @@ BiliMusic 是一款哔哩哔哩音频播放器。**非 B 站官方产品，仅�
 
 ## 下载与使用
 
-从 [GitHub Releases](https://github.com/theonegis/BiliMusic/releases/latest) 下载适合设备的安装包。需要自行验证文件时，可以下载同一版本的 [SHA256SUMS.txt](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/SHA256SUMS.txt)。
+从 [GitHub Releases](https://github.com/theonegis/BiliMusic/releases) 下载适合设备的安装包。移动端最新版本为 v0.3.1，桌面安装包为 v0.3.0。各版本的 Release 页面提供 SHA256SUMS.txt。
 
 | 平台 | 下载与安装 |
 | --- | --- |
 | macOS | [Apple Silicon DMG](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_macos_aarch64.dmg) · [Intel DMG](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_macos_x64.dmg)。打开 DMG 后将 BiliMusic 拖入「应用程序」。 |
 | Windows x64 | [Windows 安装程序](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_windows_x64_setup.exe)。运行安装程序后，从开始菜单启动。 |
 | Linux x64 | [Debian / Ubuntu DEB](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_linux_amd64.deb) · [Fedora 系 RPM](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_linux_x86_64.rpm)。可分别用 `sudo apt install ./文件名.deb` 或 `sudo dnf install ./文件名.rpm` 安装。 |
-| Android | [通用 APK](https://github.com/theonegis/BiliMusic/releases/download/v0.3.0/bilimusic_0.3.0_android_universal.apk)，适用于 Android 7 及以上的 ARM64 或 x86_64 设备。下载后在手机上打开 APK，按系统提示允许当前来源安装。 |
-| iOS | [使用 Xcode 自行签名安装](apps/mobile/README.md#ios-真机自行签名安装)，需要 Mac 和 iOS 15 或更高版本的设备。 |
+| Android | [v0.3.1 通用 APK](https://github.com/theonegis/BiliMusic/releases/download/v0.3.1/bilimusic_0.3.1_android_universal.apk)，适用于 Android 7 及以上的 ARM64 或 x86_64 设备。下载后在手机上打开 APK，按系统提示允许当前来源安装。此包采用 Release 编译和本机 Android 调试证书签名，与 v0.3.0 的签名不同，系统会拒绝直接覆盖安装。 |
+| iOS | [v0.3.1 未签名 IPA](https://github.com/theonegis/BiliMusic/releases/download/v0.3.1/bilimusic_0.3.1_ios_unsigned.ipa) · [使用 Xcode 自行签名安装](apps/mobile/README.md#ios-真机自行签名安装)。IPA 需要使用自己的 Apple 账号重新签名后安装，需要 Mac 和 iOS 15 或更高版本的设备。 |
 
 macOS 安装包采用本地签名，Windows 安装程序未使用商业签名证书。首次启动遇到系统提示时，请先核对下载来源与校验值。macOS 可按 Apple 的说明为已验证的应用单独授权。 [Apple 支持](https://support.apple.com/zh-cn/102445)
 

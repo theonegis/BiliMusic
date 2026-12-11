@@ -84,23 +84,51 @@ impl Player {
     }
 
     pub(crate) fn cache_audio(&mut self, target: AudioCacheTarget, cx: &mut Context<Self>) {
+        self.cache_audio_batch([target], cx);
+    }
+
+    pub(crate) fn cache_queue_tracks(&mut self, tracks: &[Track], cx: &mut Context<Self>) {
+        self.cache_audio_batch(
+            tracks
+                .iter()
+                .filter(|track| track.local_path.is_none())
+                .map(AudioCacheTarget::for_track),
+            cx,
+        );
+    }
+
+    fn cache_audio_batch(
+        &mut self,
+        targets: impl IntoIterator<Item = AudioCacheTarget>,
+        cx: &mut Context<Self>,
+    ) {
         let cache = &mut self.audio_cache;
-        if cache.clearing
-            || cache.cached.contains(&target)
-            || !cache.downloading.insert(target.clone())
-        {
+        if cache.clearing {
+            return;
+        }
+        let targets: Vec<_> = targets
+            .into_iter()
+            .filter(|target| {
+                !cache.cached.contains(target) && cache.downloading.insert(target.clone())
+            })
+            .collect();
+        if targets.is_empty() {
             return;
         }
         self.error = None;
         let engine = self.engine.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let mut request = json!({"op":"cache_audio","bvid":target.bvid});
-            if let Some(cid) = target.cid {
-                request["cid"] = json!(cid);
+            for target in targets {
+                let mut request = json!({"op":"cache_audio","bvid":target.bvid});
+                if let Some(cid) = target.cid {
+                    request["cid"] = json!(cid);
+                }
+                let result = call(&engine, request);
+                if tx.send(Reply::AudioCached(target, result)).is_err() {
+                    break;
+                }
             }
-            let result = call(&engine, request);
-            let _ = tx.send(Reply::AudioCached(target, result));
         });
         cx.notify();
     }

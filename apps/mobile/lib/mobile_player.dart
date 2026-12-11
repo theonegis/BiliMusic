@@ -359,12 +359,7 @@ class _PlayerControls extends StatelessWidget {
       children: [
         _IconControl(
           label: _playModeLabel(context, mode),
-          icon: switch (mode) {
-            'repeat_one' => Icons.repeat_one_rounded,
-            'repeat_all' => Icons.repeat_rounded,
-            'shuffle' => Icons.shuffle_rounded,
-            _ => Icons.format_list_numbered_rounded,
-          },
+          icon: _playModeIcon(mode),
           selected: mode != 'order',
           onPressed: controller.cycleMode,
         ),
@@ -396,4 +391,11 @@ String _playModeLabel(BuildContext context, String mode) => switch (mode) {
   'repeat_all' => context.tr('列表循环', 'Repeat all'),
   'shuffle' => context.tr('列表随机播放', 'Shuffle'),
   _ => context.tr('列表顺序播放', 'Play in order'),
+};
+
+IconData _playModeIcon(String mode) => switch (mode) {
+  'repeat_one' => Icons.repeat_one_rounded,
+  'repeat_all' => Icons.repeat_rounded,
+  'shuffle' => Icons.shuffle_rounded,
+  _ => Icons.format_list_numbered_rounded,
 };

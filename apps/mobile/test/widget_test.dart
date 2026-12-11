@@ -22,7 +22,6 @@ import 'package:material_ui/material_ui.dart'
         DecoratedBox,
         RadialGradient,
         ListView,
-        ListTile,
         Offset,
         Scrollable,
         Size,
@@ -137,7 +136,7 @@ void main() {
         BiliMusicApp(controller: MusicController(gateway)),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('播放列表'));
+      await tester.tap(find.byKey(const ValueKey('queue-tab')));
       await tester.pumpAndSettle();
 
       final current = find.widgetWithText(TrackRow, '临时播放 D');
@@ -219,15 +218,13 @@ void main() {
     expect(gateway.snapshot['theme_accent'], 'violet');
   });
 
-  testWidgets('opens the queue from the library and selects playback modes', (
+  testWidgets('an empty queue lets listeners select a playback mode', (
     tester,
   ) async {
     final gateway = FakeGateway(snapshot: {'mode': 'order', 'queue': []});
     await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('音乐库'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '播放列表'));
+    await tester.tap(find.byKey(const ValueKey('queue-tab')));
     await tester.pumpAndSettle();
 
     final selector = find.byTooltip('播放模式');
@@ -245,6 +242,38 @@ void main() {
       expect(find.text(label), findsOneWidget);
       expect(gateway.requests.last, {'op': 'set_mode', 'mode': mode});
     }
+  });
+
+  testWidgets('mini player cycles three modes without opening the queue', (
+    tester,
+  ) async {
+    final gateway = FakeGateway(
+      snapshot: {
+        'queue': [
+          {'id': 7, 'track': coast},
+        ],
+        'current_id': 7,
+        'mode': 'repeat_one',
+      },
+    );
+    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
+    await tester.pumpAndSettle();
+    for (final (label, next) in [
+      ('单曲循环', 'order'),
+      ('列表顺序播放', 'shuffle'),
+      ('列表随机播放', 'repeat_one'),
+    ]) {
+      await tester.tap(find.byTooltip(label));
+      await tester.pumpAndSettle();
+      expect(gateway.requests.last, {'op': 'set_mode', 'mode': next});
+      expect(find.byType(HomePage), findsOneWidget);
+      expect(find.byType(QueuePage), findsNothing);
+    }
+    await tester.tap(find.byKey(const ValueKey('queue-tab')));
+    await tester.pumpAndSettle();
+    expect(find.byType(QueuePage), findsOneWidget);
+    expect(find.byTooltip('播放模式'), findsNothing);
+    expect(find.byTooltip('单曲循环'), findsOneWidget);
   });
 
   testWidgets('a bottom-aligned song menu has square bottom corners', (
@@ -300,7 +329,7 @@ void main() {
     final controller = MusicController(gateway);
     await tester.pumpWidget(BiliMusicApp(controller: controller));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('播放列表'));
+    await tester.tap(find.byKey(const ValueKey('queue-tab')));
     await tester.pumpAndSettle();
 
     final menu = find.descendant(
@@ -729,7 +758,7 @@ void main() {
         );
         expect(tester.takeException(), isNull);
 
-        await tester.tap(find.byTooltip('播放列表'));
+        await tester.tap(find.byKey(const ValueKey('queue-tab')));
         await tester.pumpAndSettle();
         expect(find.byType(QueuePage), findsOneWidget);
         expect(find.byTooltip('歌曲操作'), findsWidgets);
@@ -892,7 +921,9 @@ void main() {
       await tester.enterText(find.byType(EditableText), '海岸线');
       await tester.tap(find.byTooltip('提交搜索'));
       gateway.pendingSearch['海岸线']!.complete({
-        'videos': [coast],
+        'videos': [
+          {...coast, 'cid': 0},
+        ],
       });
       await tester.pumpAndSettle();
       expect(find.text('海岸线'), findsWidgets);
@@ -902,6 +933,18 @@ void main() {
       await tester.tap(find.text('海岸线').last);
       await tester.pumpAndSettle();
       final detail = find.byKey(const ValueKey('search-detail-card'));
+      expect(detail, findsNothing);
+      expect(
+        gateway.requests,
+        containsAllInOrder([
+          {'op': 'detail', 'input': coast['bvid'], 'prefer_cached': true},
+          {'op': 'play_now', 'track': coast},
+        ]),
+      );
+      await tester.tap(find.byTooltip('曲目操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看分段'));
+      await tester.pumpAndSettle();
       final bounds = tester.getRect(detail);
       expect(bounds.left, greaterThanOrEqualTo(20));
       expect(bounds.right, lessThanOrEqualTo(300));
@@ -910,6 +953,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(detail, findsNothing);
       expect(find.widgetWithText(TrackRow, '海岸线'), findsOneWidget);
+      await tester.tap(find.byTooltip('曲目操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('加入播放列表'));
+      await tester.pumpAndSettle();
+      expect(
+        gateway.requests,
+        containsAllInOrder([
+          {'op': 'append', 'track': coast},
+          {'op': 'cache_audio', 'bvid': coast['bvid'], 'cid': coast['cid']},
+        ]),
+      );
       expect(tester.takeException(), isNull);
     },
   );

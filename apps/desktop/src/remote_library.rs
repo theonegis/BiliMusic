@@ -255,6 +255,7 @@ impl Player {
                     ) {
                         Ok(snapshot) => {
                             self.snapshot = snapshot;
+                            self.cache_queue_tracks(&folder.tracks, cx);
                             self.remote.message = Some(FolderNotice::Added {
                                 count,
                                 skipped: folder.skipped,

@@ -150,6 +150,14 @@ pub(crate) struct Detail {
     pub selected_index: usize,
 }
 
+impl Detail {
+    pub(crate) fn selected_track(&self) -> Option<&Track> {
+        self.tracks
+            .get(self.selected_index)
+            .or_else(|| self.tracks.first())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AudioCacheTarget {
     pub bvid: String,

@@ -124,6 +124,10 @@ class TrackDetail {
 
   final List<Track> tracks;
   final int selectedIndex;
+
+  Track? get selected => selectedIndex >= 0 && selectedIndex < tracks.length
+      ? tracks[selectedIndex]
+      : tracks.firstOrNull;
 }
 
 abstract interface class MobileGateway {
@@ -269,8 +273,23 @@ class MusicController {
     }).toList();
   }
 
-  Future<TrackDetail> detail(String input) async =>
-      TrackDetail(await _gateway.call({'op': 'detail', 'input': input}));
+  Future<TrackDetail> detail(String input, {bool preferCached = false}) async =>
+      TrackDetail(
+        await _gateway.call({
+          'op': 'detail',
+          'input': input,
+          if (preferCached) 'prefer_cached': true,
+        }),
+      );
+
+  Future<Track> resolveSearchTrack(Track track) async {
+    if (track.cid > 0) return track;
+    final resolved = (await detail(track.bvid, preferCached: true)).selected;
+    if (resolved == null) {
+      throw const MusicServiceException('该视频没有可播放的分段');
+    }
+    return resolved;
+  }
 
   bool _isAudioCached(Track track) {
     final cache = _audioCache.value;
@@ -390,7 +409,11 @@ class MusicController {
 
   Future<void> updateRemoteQueue(Json request) async {
     final result = await _gateway.call(request);
-    if (!_disposed) _applyResponse(result);
+    if (_disposed) return;
+    _applyResponse(result);
+    if (request['op'] == 'append_tracks') {
+      unawaited(_cacheQueuedTracks(records(request['tracks'], Track.fromJson)));
+    }
   }
 
   Future<bool> command(String op, [Json fields = const {}]) async {
@@ -407,6 +430,24 @@ class MusicController {
   }
 
   Future<bool> play(Track track) => command('play_now', {'track': track.json});
+
+  Future<bool> addToQueue(Track track) async {
+    final added = await command('append', {'track': track.json});
+    if (added) unawaited(_cacheQueuedTracks([track]));
+    return added;
+  }
+
+  Future<void> _cacheQueuedTracks(List<Track> tracks) async {
+    for (final track in tracks) {
+      if (_disposed) return;
+      if (!track.canCacheAudio) continue;
+      try {
+        await cacheAudio(track);
+      } catch (failure) {
+        if (!_disposed) error.value = failure.toString();
+      }
+    }
+  }
 
   Future<bool> playGroup(List<Track> tracks) => tracks.length == 1
       ? play(tracks.single)

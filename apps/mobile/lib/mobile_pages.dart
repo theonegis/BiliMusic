@@ -147,7 +147,6 @@ class MobileShell extends StatelessWidget {
                             selected: true,
                             onPressed: () => controller.command('play'),
                           ),
-                          onTap: () => showQueue(context, controller),
                         ),
                         const _TrackDivider(),
                       ],
@@ -262,6 +261,7 @@ class _MiniPlayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final track = entry.track;
     final colors = _colors(context);
+    final mode = controller.snapshot.value.mode;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -289,10 +289,10 @@ class _MiniPlayer extends StatelessWidget {
               ),
               _PlayButton(controller, large: false),
               IconButton(
-                tooltip: context.tr('播放列表', 'Queue'),
+                tooltip: _playModeLabel(context, mode),
                 color: colors.primary,
-                onPressed: () => showQueue(context, controller),
-                icon: const Icon(Icons.queue_music_rounded, size: 23),
+                onPressed: controller.cycleMode,
+                icon: Icon(_playModeIcon(mode), size: 23),
               ),
             ],
           ),
@@ -589,15 +589,24 @@ class SearchPage extends HookWidget {
     final opening = useState(false);
     final detailError = useState<String?>(null);
 
-    Future<void> open(String input) async {
+    Future<void> open(String input, {Track? playResult}) async {
       final request = ++generation.value;
       opening.value = true;
       detailError.value = null;
       try {
-        final data = await controller.detail(input);
-        if (context.mounted && request == generation.value) {
-          opening.value = false;
-          await showDetail(context, controller, data);
+        if (playResult == null) {
+          final detail = await controller.detail(input);
+          if (context.mounted && request == generation.value) {
+            opening.value = false;
+            await showDetail(context, controller, detail);
+          }
+        } else {
+          final track = await controller.resolveSearchTrack(playResult);
+          if (!context.mounted || request != generation.value) return;
+          final played = await controller.play(track);
+          if (!played && context.mounted && request == generation.value) {
+            detailError.value = controller.error.value;
+          }
         }
       } catch (failure) {
         if (context.mounted && request == generation.value) {
@@ -607,6 +616,18 @@ class SearchPage extends HookWidget {
         if (context.mounted && request == generation.value) {
           opening.value = false;
         }
+      }
+    }
+
+    Future<void> addResult(Track result) async {
+      try {
+        final track = await controller.resolveSearchTrack(result);
+        final added = await controller.addToQueue(track);
+        if (!added && context.mounted) {
+          detailError.value = controller.error.value;
+        }
+      } catch (failure) {
+        if (context.mounted) detailError.value = failure.toString();
       }
     }
 
@@ -624,16 +645,40 @@ class SearchPage extends HookWidget {
         final results = controller.results.value;
         final colors = _colors(context);
         final message = detailError.value ?? controller.resultError.value;
-        Widget resultRow(Track track, VoidCallback onTap) => TrackRow(
+        Widget resultRow(
+          Track track,
+          VoidCallback onTap, {
+          bool online = false,
+        }) => TrackRow(
           track,
           onTap: onTap,
-          action: track.canCacheAudio
-              ? _CacheAudioButton(
+          action: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (track.canCacheAudio)
+                _CacheAudioButton(
                   status: controller.audioCacheStatus(track),
                   onPressed: () =>
                       _cacheAudioWithFeedback(context, controller, track),
-                )
-              : null,
+                ),
+              if (online)
+                PopupMenuButton<bool>(
+                  tooltip: context.tr('曲目操作', 'Track actions'),
+                  onSelected: (add) =>
+                      add ? addResult(track) : open(track.bvid),
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: true,
+                      child: Text(context.tr('加入播放列表', 'Add to queue')),
+                    ),
+                    PopupMenuItem(
+                      value: false,
+                      child: Text(context.tr('查看分段', 'View parts')),
+                    ),
+                  ],
+                ),
+            ],
+          ),
         );
 
         return ListView(
@@ -714,7 +759,11 @@ class SearchPage extends HookWidget {
                     ],
                     for (final (index, track) in results.indexed) ...[
                       if (index > 0) const _TrackDivider(),
-                      resultRow(track, () => open(track.bvid)),
+                      resultRow(
+                        track,
+                        () => open(track.bvid, playResult: track),
+                        online: true,
+                      ),
                     ],
                   ],
                 ),
@@ -777,21 +826,10 @@ class LibraryPage extends StatelessWidget {
             const SizedBox(height: 10),
           ],
           SurfacePanel(
-            child: Column(
-              children: [
-                _LibraryTile(
-                  icon: Icons.queue_music_rounded,
-                  title: context.tr('播放列表', 'Queue'),
-                  subtitle: context.trackCount(state.queue.length),
-                  onTap: () => context.go('/queue'),
-                ),
-                const _TrackDivider(),
-                _LibraryTile(
-                  icon: Icons.download_done_rounded,
-                  title: context.tr('已缓存', 'Cached'),
-                  onTap: () => context.push('/audio-cache'),
-                ),
-              ],
+            child: _LibraryTile(
+              icon: Icons.download_done_rounded,
+              title: context.tr('已缓存', 'Cached'),
+              onTap: () => context.push('/audio-cache'),
             ),
           ),
           const SizedBox(height: 21),

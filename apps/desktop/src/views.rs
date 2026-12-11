@@ -1117,7 +1117,8 @@ impl Player {
                     ),
                 )
             });
-        if self.search_loading {
+        let playing_result = matches!(self.lookup, Some(Lookup::PlayResult { .. }));
+        if self.search_loading && !playing_result {
             return section
                 .child(muted(tr(language, "正在获取内容…", "Loading…"), color).p(px(12.)))
                 .into_any_element();
@@ -1214,6 +1215,12 @@ impl Player {
         let previous = term.clone();
         let current = self.search_page;
         section
+            .when(self.search_loading && playing_result, |card| {
+                card.child(muted(
+                    tr(language, "正在准备播放…", "Preparing playback…"),
+                    color,
+                ))
+            })
             .child(
                 row().justify_between().child(
                     heading(tr_format!(
@@ -1289,6 +1296,8 @@ impl Player {
         let language = self.snapshot.ui_language;
         let input = video.bvid.clone();
         let play_input = input.clone();
+        let row_input = input.clone();
+        let add_input = input.clone();
         let cache_target = AudioCacheTarget {
             bvid: input.clone(),
             cid: None,
@@ -1303,8 +1312,25 @@ impl Player {
             .px(px(6.))
             .border_b_1()
             .border_color(color.divider())
-            .child(cover(&video.cover_url, &video.title, ROW_COVER, color))
-            .child(track_labels(&video.title, &video.artist, color))
+            .child(
+                row()
+                    .id(("search-result", index))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(11.))
+                    .cursor_pointer()
+                    .child(cover(&video.cover_url, &video.title, ROW_COVER, color))
+                    .child(track_labels(&video.title, &video.artist, color))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.start_lookup(
+                            Lookup::PlayResult {
+                                input: row_input.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+            )
             .child(timestamp(video.duration_ms, color))
             .child(
                 label(
@@ -1329,13 +1355,22 @@ impl Player {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.start_lookup(
-                        Lookup::Detail {
+                        Lookup::PlayResult {
                             input: play_input.clone(),
-                            play: true,
                         },
                         cx,
                     );
                 })),
+            )
+            .child(
+                control(
+                    ("append-video", index),
+                    "icons/plus.svg",
+                    tr(language, "加入播放列表", "Add to Queue"),
+                )
+                .on_click(
+                    cx.listener(move |this, _, _, _| this.append_search_result(add_input.clone())),
+                ),
             )
             .child(
                 control(("cache-video", index), cache_icon, cache_label)
@@ -3345,11 +3380,14 @@ fn menu_dispatcher(
 ) -> impl Fn(Value, &ClickEvent, &mut Window, &mut App) + Clone + use<> {
     let player = cx.entity().downgrade();
     move |request, _, window, cx| {
-        let remove = request.get("op").and_then(Value::as_str) == Some("remove");
-        let _ = player.update(cx, |this, cx| {
-            if remove {
-                this.change_selection(request, this.wants_play, false, window, cx);
-            } else {
+        let _ = player.update(cx, |this, cx| match request["op"].as_str() {
+            Some("remove") => this.change_selection(request, this.wants_play, false, window, cx),
+            Some("append") => {
+                if let Ok(track) = serde_json::from_value(request["track"].clone()) {
+                    this.append_to_queue(&track, cx);
+                }
+            }
+            _ => {
                 this.command(request, cx);
             }
         });

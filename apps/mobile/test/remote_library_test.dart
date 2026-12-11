@@ -53,6 +53,7 @@ class _LibraryGateway implements MobileGateway {
         ],
       },
       'remote_resolve' => {'track': _track, 'position_ms': 12000},
+      'cache_audio' => {'cached': true, 'cid': request['cid']},
       'remote_watch_later' when guest => throw const MusicServiceException(
         '请先登录哔哩哔哩账号',
         code: 'account_required',
@@ -99,6 +100,12 @@ void main() {
     expect(
       gateway.requests.where((request) => request['op'] == 'replace_queue'),
       isEmpty,
+    );
+    expect(
+      gateway.requests
+          .where((request) => request['op'] == 'cache_audio')
+          .map((request) => request['cid']),
+      [20, 21],
     );
     expect(find.text('已加入 2 首，跳过 1 项'), findsOneWidget);
   });

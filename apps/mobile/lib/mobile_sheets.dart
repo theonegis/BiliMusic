@@ -147,36 +147,37 @@ class QueuePage extends StatelessWidget {
               context.tr('播放列表', 'Queue'),
               action: _QueueActions(controller),
             ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(start: 14, bottom: 8),
-              child: PopupMenuButton<String>(
-                tooltip: context.tr('播放模式', 'Playback mode'),
-                initialValue: state.mode,
-                position: PopupMenuPosition.under,
-                onSelected: controller.setMode,
-                itemBuilder: (context) => [
-                  for (final mode in ['repeat_one', 'order', 'shuffle'])
-                    CheckedPopupMenuItem(
-                      value: mode,
-                      checked: state.mode == mode,
-                      child: Text(_playModeLabel(context, mode)),
+          if (showHeader || state.current == null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 14, bottom: 8),
+                child: PopupMenuButton<String>(
+                  tooltip: context.tr('播放模式', 'Playback mode'),
+                  initialValue: state.mode,
+                  position: PopupMenuPosition.under,
+                  onSelected: controller.setMode,
+                  itemBuilder: (context) => [
+                    for (final mode in ['repeat_one', 'order', 'shuffle'])
+                      CheckedPopupMenuItem(
+                        value: mode,
+                        checked: state.mode == mode,
+                        child: Text(_playModeLabel(context, mode)),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_playModeLabel(context, state.mode)),
+                        const Icon(Icons.expand_more_rounded),
+                      ],
                     ),
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(_playModeLabel(context, state.mode)),
-                      const Icon(Icons.expand_more_rounded),
-                    ],
                   ),
                 ),
               ),
             ),
-          ),
           if (state.current case final current?) ...[
             Align(
               alignment: AlignmentDirectional.centerStart,
@@ -690,6 +691,8 @@ Future<void> showTrackActions(
     await _cacheAudioWithFeedback(context, controller, track);
   } else if (action == 'history_remove') {
     await controller.command(action, {'bvid': track.bvid, 'cid': track.cid});
+  } else if (action == 'append') {
+    await controller.addToQueue(track);
   } else {
     await controller.command(action, {'track': track.json});
   }

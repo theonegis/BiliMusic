@@ -37,6 +37,7 @@ extension UiText on BuildContext {
 
 // Host-side fallback errors can arrive before the Rust service returns data.
 const _nativeServiceErrors = {
+  '该视频没有可播放的分段': 'This video has no playable segments.',
   '播放状态响应无效': 'Invalid playback status response.',
   '播放服务请求失败': 'The playback service request failed.',
   '播放服务请求无效': 'Invalid playback service request.',

@@ -81,6 +81,7 @@ enum Page {
 enum Lookup {
     Search { term: String, page: usize },
     Detail { input: String, play: bool },
+    PlayResult { input: String },
 }
 
 enum LookupResult {
@@ -99,6 +100,7 @@ enum Reply {
     Lan(u64, Result<lan_sync::LanStatus, ServiceError>),
     Remote(u64, Result<remote_library::ResultData, ServiceError>),
     Lookup(u64, Lookup, Result<LookupResult, ServiceError>),
+    AppendSearchResult(Result<Detail, ServiceError>),
     AudioCacheLoaded(u64, Result<AudioCacheList, ServiceError>),
     AudioCacheCleared(Result<AudioCacheList, ServiceError>),
     AudioCached(AudioCacheTarget, Result<AudioCacheResult, ServiceError>),
@@ -594,6 +596,24 @@ impl Player {
         );
     }
 
+    fn append_to_queue(&mut self, track: &Track, cx: &mut Context<Self>) {
+        if self.command(json!({"op":"append","track":track}), cx) && track.local_path.is_none() {
+            self.cache_audio(AudioCacheTarget::for_track(track), cx);
+        }
+    }
+
+    fn append_search_result(&self, input: String) {
+        let engine = self.engine.clone();
+        let replies = self.tx.clone();
+        thread::spawn(move || {
+            let result = call(
+                &engine,
+                json!({"op":"detail","input":input,"prefer_cached":true}),
+            );
+            let _ = replies.send(Reply::AppendSearchResult(result));
+        });
+    }
+
     fn change_selection(
         &mut self,
         command: Value,
@@ -864,6 +884,11 @@ impl Player {
                     json!({"op":"detail","input":input,"prefer_cached":play}),
                 )
                 .map(LookupResult::Detail),
+                Lookup::PlayResult { input } => call(
+                    &engine,
+                    json!({"op":"detail","input":input,"prefer_cached":true}),
+                )
+                .map(LookupResult::Detail),
             };
             let _ = replies.send(Reply::Lookup(id, lookup, result));
         });
@@ -1108,21 +1133,34 @@ impl Player {
                     match result {
                         Ok(LookupResult::Search(search)) => self.results = Some(search),
                         Ok(LookupResult::Detail(detail)) => {
-                            let play = matches!(lookup, Lookup::Detail { play: true, .. });
-                            if play
-                                && let Some(track) = detail
-                                    .tracks
-                                    .get(detail.selected_index)
-                                    .or_else(|| detail.tracks.first())
-                            {
-                                self.play_track(track, window, cx);
+                            if matches!(lookup, Lookup::PlayResult { .. }) {
+                                if let Some(track) = detail.selected_track() {
+                                    self.play_track(track, window, cx);
+                                    self.lookup = None;
+                                } else {
+                                    self.search_error = Some("该视频没有可播放的分段".into());
+                                }
+                            } else {
+                                if matches!(lookup, Lookup::Detail { play: true, .. })
+                                    && let Some(track) = detail.selected_track()
+                                {
+                                    self.play_track(track, window, cx);
+                                }
+                                self.detail = Some(detail);
                             }
-                            self.detail = Some(detail);
                         }
                         Err(error) => self.search_error = Some(error.message),
                     }
                     cx.notify();
                 }
+                Reply::AppendSearchResult(Ok(detail)) => {
+                    if let Some(track) = detail.selected_track() {
+                        self.append_to_queue(track, cx);
+                    } else {
+                        self.fail("该视频没有可播放的分段", false, cx);
+                    }
+                }
+                Reply::AppendSearchResult(Err(error)) => self.fail(error.message, false, cx),
                 Reply::Files(Ok(tracks)) if !tracks.is_empty() => {
                     self.play_tracks(tracks, window, cx);
                 }

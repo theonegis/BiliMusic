@@ -117,10 +117,18 @@ class MobileShell extends StatelessWidget {
               return const SizedBox.shrink();
             }
             final gutter = _gutter(context);
+            final isIOS = Theme.of(context).platform == TargetPlatform.iOS;
+            // Use the upper part of the iOS bottom inset while clearing the home indicator.
+            final bottomGap = isIOS
+                ? MediaQuery.paddingOf(context).bottom
+                      .clamp(2.0, 18.0)
+                      .toDouble()
+                : 2.0;
             return SafeArea(
               top: false,
+              bottom: !isIOS,
               child: Padding(
-                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 2),
+                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, bottomGap),
                 child: SurfacePanel(
                   radius: 22,
                   glass: true,

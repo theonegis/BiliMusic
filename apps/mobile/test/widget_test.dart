@@ -823,28 +823,47 @@ void main() {
     expect(find.text('新建歌单'), findsOneWidget);
   });
 
-  testWidgets('the playback dock uses the space above the bottom safe area', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    tester.view.viewPadding = const FakeViewPadding(bottom: 34);
-    tester.view.padding = tester.view.viewPadding;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetViewPadding);
-    addTearDown(tester.view.resetPadding);
-    final entry = {'id': 7, 'track': coast};
-    final gateway = FakeGateway(snapshot: {'current': entry, 'queue': [entry]});
-    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'the playback dock uses available space beside system navigation',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+      tester.view.padding = tester.view.viewPadding;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
+      final entry = {'id': 7, 'track': coast};
+      final gateway = FakeGateway(
+        snapshot: {
+          'current_id': 7,
+          'queue': [entry],
+        },
+      );
+      await tester.pumpWidget(
+        BiliMusicApp(controller: MusicController(gateway)),
+      );
+      await tester.pumpAndSettle();
 
-    final dock = find.ancestor(
-      of: find.byKey(const ValueKey('queue-tab')),
-      matching: find.byType(SurfacePanel),
-    );
-    expect(tester.getRect(dock).bottom, inInclusiveRange(808, 810));
-  });
+      final queueTab = find.byKey(const ValueKey('queue-tab'));
+      final dock = find.ancestor(
+        of: queueTab,
+        matching: find.byType(SurfacePanel),
+      );
+      final isIOS = debugDefaultTargetPlatformOverride == TargetPlatform.iOS;
+      expect(tester.getRect(dock).bottom, isIOS ? 826 : 808);
+      expect(find.byTooltip('播放').hitTestable(), findsOneWidget);
+      expect(tester.getCenter(queueTab).dy, lessThan(810));
+      await tester.tap(queueTab);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('搜索音乐'), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
 
   testWidgets(
     'search retains its field space when the keyboard hides the dock',

@@ -443,16 +443,10 @@ impl Player {
                     .gap(px(8.))
                     .font_weight(FontWeight::BOLD)
                     .child(
-                        row()
-                            .justify_center()
-                            .size(px(23.))
+                        img(assets::brand_mark(dark))
+                            .size(px(24.))
                             .flex_shrink_0()
-                            .rounded(px(7.))
-                            .bg(color.tint)
-                            .border_1()
-                            .border_color(color.edge)
-                            .text_color(color.teal)
-                            .child(ico("bili/brand.svg")),
+                            .object_fit(ObjectFit::Contain),
                     )
                     .child(div().flex_1().min_w_0().truncate().child("BiliMusic"));
                 view.child(chrome::title_bar(

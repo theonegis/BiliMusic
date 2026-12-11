@@ -1,7 +1,36 @@
-use gpui::{AssetSource, SharedString};
-use std::{borrow::Cow, io::Read, sync::OnceLock, time::Duration};
+use gpui::{AssetSource, RenderImage, SharedString};
+use image::Frame;
+use std::{
+    borrow::Cow,
+    io::Read,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 pub(crate) struct Assets;
+
+pub(crate) fn brand_mark(dark: bool) -> Arc<RenderImage> {
+    static LIGHT: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    static DARK: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    let cache = if dark { &DARK } else { &LIGHT };
+    Arc::clone(cache.get_or_init(|| {
+        let mut mark = image::load_from_memory(include_bytes!(
+            "../../mobile/assets/branding/bilimusic-mark.png"
+        ))
+        .expect("bundled BiliMusic brand mark is a valid PNG")
+        .thumbnail(120, 120)
+        .into_rgba8();
+        for pixel in mark.pixels_mut() {
+            // GPUI takes BGRA. On light surfaces, use the brand's dark teal.
+            if dark {
+                pixel.0.swap(0, 2);
+            } else {
+                pixel.0[..3].copy_from_slice(&[0x6e, 0x66, 0x0c]);
+            }
+        }
+        Arc::new(RenderImage::new(vec![Frame::new(mark)]))
+    }))
+}
 
 pub(crate) fn cover_path(url: &str) -> Option<String> {
     let url = reqwest::Url::parse(url).ok()?;
@@ -64,7 +93,6 @@ impl AssetSource for Assets {
                     "../../mobile/assets/support/alipay.jpg"
                 ))));
             }
-            "bili/brand.svg" => r#"<path d="M2 12h4l2-5 3 10 3-12 3 9 2-2h3"/>"#,
             "bili/download.svg" => {
                 r#"<path d="M12 3v12m-4-4 4 4 4-4M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>"#
             }

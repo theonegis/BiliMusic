@@ -11,6 +11,7 @@ import 'package:flutter/services.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
+        AssetImage,
         BackdropFilter,
         BorderRadius,
         Brightness,
@@ -803,6 +804,9 @@ void main() {
     }
 
     expectInHeader(find.text('首页').first);
+    expectInHeader(
+      find.image(const AssetImage('assets/branding/bilimusic-mark.png')),
+    );
     expect(find.text('首页'), findsNWidgets(2));
     expect(find.text('BiliMusic'), findsNothing);
 

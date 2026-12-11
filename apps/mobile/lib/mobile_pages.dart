@@ -47,7 +47,7 @@ class MobileShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = _colors(context);
+    final light = Theme.of(context).brightness == Brightness.light;
     final tab = _MobileTab.values[shell.currentIndex];
     return _Atmosphere(
       child: Scaffold(
@@ -60,22 +60,16 @@ class MobileShell extends StatelessWidget {
                 padding: _pageInsets(context, top: 4, bottom: 7),
                 child: Row(
                   children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        gradient: MediaQuery.highContrastOf(context)
-                            ? null
-                            : _featureGradient(context),
-                        color: colors.primaryContainer,
-                        borderRadius: BorderRadius.circular(11),
-                        border: Border.all(color: colors.outlineVariant),
-                      ),
-                      child: Icon(
-                        Icons.multiline_chart_rounded,
-                        size: 21,
-                        color: colors.primary,
+                    SizedBox.square(
+                      dimension: 34,
+                      child: Center(
+                        child: Image.asset(
+                          'assets/branding/bilimusic-mark.png',
+                          width: 28,
+                          height: 30,
+                          color: light ? const Color(0xff0c666e) : null,
+                          excludeFromSemantics: true,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 9),

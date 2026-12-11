@@ -7,6 +7,8 @@ import 'package:flutter/services.dart'
         MissingPluginException,
         PlatformException,
         StandardMessageCodec,
+        SystemChrome,
+        SystemUiMode,
         SystemUiOverlayStyle;
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
@@ -1390,58 +1392,61 @@ class TrackRow extends StatelessWidget {
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    minTileHeight: 62,
-    minLeadingWidth: 42,
-    horizontalTitleGap: 10,
-    selected: current,
-    selectedTileColor: _colors(context).primaryContainer,
-    selectedColor: _colors(context).primary,
-    contentPadding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
-    onTap: onTap,
-    leading: CoverArt(track.cover, size: 42),
-    title: Text(
-      track.title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontWeight: FontWeight.w700),
-    ),
-    subtitle: Text(
-      track.artist,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: _colors(context).onSurfaceVariant),
-    ),
-    trailing:
-        trailing ??
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (current)
-              const Padding(
-                padding: EdgeInsets.only(right: 7),
-                child: Icon(Icons.graphic_eq_rounded, size: 16),
-              ),
-            if (track.duration > 0 &&
-                MediaQuery.textScalerOf(context).scale(14) < 25)
-              Text(
-                timeLabel(track.duration),
-                textAlign: TextAlign.end,
-                style: TextStyle(
-                  color: _colors(context).onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  fontSize: 12,
+  Widget build(BuildContext context) => _trackPressFeedback(
+    context,
+    ListTile(
+      minTileHeight: 62,
+      minLeadingWidth: 42,
+      horizontalTitleGap: 10,
+      selected: current,
+      selectedTileColor: _colors(context).primaryContainer,
+      selectedColor: _colors(context).primary,
+      contentPadding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+      onTap: onTap,
+      leading: CoverArt(track.cover, size: 42),
+      title: Text(
+        track.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        track.artist,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: _colors(context).onSurfaceVariant),
+      ),
+      trailing:
+          trailing ??
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (current)
+                const Padding(
+                  padding: EdgeInsets.only(right: 7),
+                  child: Icon(Icons.graphic_eq_rounded, size: 16),
                 ),
-              ),
-            if (onMore != null)
-              IconButton(
-                tooltip: context.tr('曲目操作', 'Track actions'),
-                icon: const Icon(Icons.more_horiz_rounded),
-                onPressed: onMore,
-              ),
-            ?action,
-          ],
-        ),
+              if (track.duration > 0 &&
+                  MediaQuery.textScalerOf(context).scale(14) < 25)
+                Text(
+                  timeLabel(track.duration),
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    color: _colors(context).onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    fontSize: 12,
+                  ),
+                ),
+              if (onMore != null)
+                IconButton(
+                  tooltip: context.tr('曲目操作', 'Track actions'),
+                  icon: const Icon(Icons.more_horiz_rounded),
+                  onPressed: onMore,
+                ),
+              ?action,
+            ],
+          ),
+    ),
   );
 }
 

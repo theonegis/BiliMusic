@@ -2,16 +2,21 @@ part of 'mobile_pages.dart';
 
 enum _PlaybackDisplay { lyrics, video }
 
-class _PlaybackStage extends HookWidget {
-  const _PlaybackStage(this.controller, this.track);
+class _PlaybackStage extends StatelessWidget {
+  const _PlaybackStage(
+    this.controller,
+    this.track, {
+    required this.video,
+    required this.onDisplayChanged,
+  });
 
   final MusicController controller;
   final Track track;
+  final Widget? video;
+  final ValueChanged<_PlaybackDisplay> onDisplayChanged;
 
   @override
   Widget build(BuildContext context) {
-    final selection = useState(_PlaybackDisplay.lyrics);
-    final video = track.hasVideo && selection.value == _PlaybackDisplay.video;
     final identity = (track.bvid, track.cid);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -31,9 +36,11 @@ class _PlaybackStage extends HookWidget {
               ],
               showSelectedIcon: false,
               selected: {
-                video ? _PlaybackDisplay.video : _PlaybackDisplay.lyrics,
+                video != null
+                    ? _PlaybackDisplay.video
+                    : _PlaybackDisplay.lyrics,
               },
-              onSelectionChanged: (modes) => selection.value = modes.single,
+              onSelectionChanged: (modes) => onDisplayChanged(modes.single),
             ),
           )
         else
@@ -42,28 +49,96 @@ class _PlaybackStage extends HookWidget {
             style: Theme.of(context).textTheme.titleMedium,
           ),
         const SizedBox(height: 12),
-        if (video)
-          _MusicVideo(track, key: ValueKey((identity, UiLanguage.of(context))))
-        else
-          _TimedLyrics(controller, track, key: ValueKey(identity)),
+        video ?? _TimedLyrics(controller, track, key: ValueKey(identity)),
       ],
     );
   }
 }
 
+class _FullscreenMusicVideo extends HookWidget {
+  const _FullscreenMusicVideo({required this.video, required this.onExit});
+
+  final Widget video;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final platform = Theme.of(context).platform;
+    useEffect(() {
+      unawaited(_setVideoFullscreen(platform, true));
+      return () => unawaited(_setVideoFullscreen(platform, false));
+    }, [platform]);
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) onExit();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            video,
+            SafeArea(
+              child: Align(
+                alignment: AlignmentDirectional.topEnd,
+                child: IconButton(
+                  tooltip: context.tr('退出全屏', 'Exit fullscreen'),
+                  onPressed: onExit,
+                  color: Colors.white,
+                  icon: const Icon(Icons.fullscreen_exit_rounded),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _setVideoFullscreen(
+  TargetPlatform platform,
+  bool fullscreen,
+) async {
+  try {
+    if (platform == TargetPlatform.android) {
+      await const MethodChannel('bilimusic/window')
+          .invokeMethod<void>('setVideoFullscreen', fullscreen);
+    } else if (platform == TargetPlatform.iOS) {
+      await SystemChrome.setEnabledSystemUIMode(
+        fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+      );
+    }
+  } on PlatformException {
+    // The player still fills the Flutter view when the OS controls system bars.
+  } on MissingPluginException {
+    // The player still fills the Flutter view when the channel is unavailable.
+  }
+}
+
 class _MusicVideo extends HookWidget {
-  const _MusicVideo(this.track, {super.key});
+  const _MusicVideo(
+    this.track, {
+    super.key,
+    required this.fullscreen,
+    required this.onTogglePlayback,
+    required this.onToggleFullscreen,
+  });
 
   final Track track;
+  final bool fullscreen;
+  final VoidCallback onTogglePlayback;
+  final VoidCallback onToggleFullscreen;
 
   @override
   Widget build(BuildContext context) {
     final viewId = useState<int?>(null);
     final aspectRatio = useState(16 / 9);
     final id = viewId.value;
+    final channel = id == null ? null : MethodChannel('bilimusic/video/$id');
     useEffect(() {
-      if (id == null) return null;
-      final channel = MethodChannel('bilimusic/video/$id');
+      if (channel == null) return null;
       var active = true;
       var receivedUpdate = false;
       void applyRatio(Object? value) {
@@ -96,6 +171,19 @@ class _MusicVideo extends HookWidget {
       };
     }, [id]);
 
+    Future<void> tapVideo() async {
+      if (channel != null) {
+        try {
+          if (await channel.invokeMethod<bool>('retryIfNeeded') == true) return;
+        } on PlatformException {
+          // The audio session remains available if the video view has gone away.
+        } on MissingPluginException {
+          // Keep playback controls usable without the video channel.
+        }
+      }
+      if (context.mounted) onTogglePlayback();
+    }
+
     final args = {
       'bvid': track.bvid,
       'cid': track.cid,
@@ -127,15 +215,32 @@ class _MusicVideo extends HookWidget {
     };
     return Align(
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .58,
-        ),
+        constraints: fullscreen
+            ? const BoxConstraints()
+            : BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .58,
+              ),
         child: AspectRatio(
           aspectRatio: aspectRatio.value,
           child: ClipRRect(
             key: const ValueKey('music-video-frame'),
-            borderRadius: BorderRadius.circular(6),
-            child: ColoredBox(color: Colors.black, child: content),
+            borderRadius: fullscreen
+                ? BorderRadius.zero
+                : BorderRadius.circular(6),
+            child: ColoredBox(
+              color: Colors.black,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  content,
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: tapVideo,
+                    onDoubleTap: onToggleFullscreen,
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

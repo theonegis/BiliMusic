@@ -768,6 +768,7 @@ private final class MusicVideoSurface: UIView {
   private var needsSeek = true
   private var seeking = false
   private var aspectRatio: Double?
+  private var bufferingSince: TimeInterval?
 
   private var pictureLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 
@@ -781,8 +782,11 @@ private final class MusicVideoSurface: UIView {
     self.retryLabel = retryLabel
     super.init(frame: frame)
     sizeChannel.setMethodCallHandler { [weak self] call, result in
-      if call.method == "getAspectRatio" { result(self?.aspectRatio) }
-      else { result(FlutterMethodNotImplemented) }
+      switch call.method {
+      case "getAspectRatio": result(self?.aspectRatio)
+      case "retryIfNeeded": result(self?.retryIfNeeded() ?? false)
+      default: result(FlutterMethodNotImplemented)
+      }
     }
     backgroundColor = .black
     picture.isMuted = true
@@ -793,10 +797,10 @@ private final class MusicVideoSurface: UIView {
     message.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     message.frame = bounds
     addSubview(message)
-    pictureReady = pictureLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] layer, _ in
+    pictureReady = pictureLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] _, _ in
       DispatchQueue.main.async {
-        if layer.isReadyForDisplay && self?.picture.currentItem?.status == .readyToPlay {
-          self?.message.isHidden = true
+        if let self, self.pictureLayer.isReadyForDisplay, !self.message.isEnabled {
+          self.message.isHidden = true
         }
       }
     }
@@ -867,8 +871,13 @@ private final class MusicVideoSurface: UIView {
       needsSeek = true
       return
     }
+    defer { updateLoadingIndicator(playing: playing) }
     if !playing { picture.pause() }
     guard picture.currentItem?.status == .readyToPlay, !seeking else { return }
+    // Let AVPlayer finish buffering before correcting drift against the audio.
+    if playing && !needsSeek && picture.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+      return
+    }
     let current = picture.currentTime().seconds
     let tolerance = playing ? 0.4 : 0.12
     if needsSeek || !current.isFinite || abs(current - Double(position) / 1000) > tolerance {
@@ -887,6 +896,21 @@ private final class MusicVideoSurface: UIView {
     }
   }
 
+  private func updateLoadingIndicator(playing: Bool) {
+    guard !message.isEnabled else { return }
+    let now = ProcessInfo.processInfo.systemUptime
+    let buffering = playing && !seeking && picture.timeControlStatus == .waitingToPlayAtSpecifiedRate
+    bufferingSince = buffering ? bufferingSince ?? now : nil
+    let stalled = bufferingSince.map { now - $0 >= 0.35 } ?? false
+    message.isHidden = pictureLayer.isReadyForDisplay && !stalled
+  }
+
+  private func retryIfNeeded() -> Bool {
+    guard window != nil, message.isEnabled, !message.isHidden else { return false }
+    load()
+    return true
+  }
+
   private func stop() {
     generation += 1
     timer?.invalidate()
@@ -899,6 +923,7 @@ private final class MusicVideoSurface: UIView {
     loader = nil
     seeking = false
     needsSeek = true
+    bufferingSince = nil
   }
 
   private func fail() {

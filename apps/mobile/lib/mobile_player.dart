@@ -62,56 +62,101 @@ class _PlayButton extends StatelessWidget {
   );
 }
 
-class NowPlayingPage extends StatelessWidget {
+class NowPlayingPage extends HookWidget {
   const NowPlayingPage(this.controller, {super.key});
   final MusicController controller;
 
   @override
-  Widget build(BuildContext context) => _Atmosphere(
-    player: true,
-    child: Scaffold(
-      backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: SignalBuilder(
-          builder: (context) {
-            final snapshot = controller.snapshot.value;
-            final track = snapshot.current?.track;
-            return Column(
-              children: [
-                _ModalHeader(
-                  title: context.tr('正在播放', 'Now playing'),
-                  label: context.tr('收起正在播放', 'Close now playing'),
-                  icon: Icons.keyboard_arrow_down_rounded,
-                  trailing: track == null
-                      ? null
-                      : _IconControl(
-                          label: context.tr('更多播放操作', 'More playback actions'),
-                          icon: Icons.more_horiz_rounded,
-                          onPressed: () =>
-                              showTrackActions(context, controller, track),
-                        ),
+  Widget build(BuildContext context) {
+    final display = useState(_PlaybackDisplay.lyrics);
+    final fullscreenTrack = useState<TrackId?>(null);
+    final videoKey = useMemoized(() => GlobalKey());
+    return SignalBuilder(
+      builder: (context) {
+        final snapshot = controller.snapshot.value;
+        final track = snapshot.current?.track;
+        final fullscreenTarget = fullscreenTrack.value;
+        final fullscreen =
+            fullscreenTarget != null && track?.id == fullscreenTarget;
+        if (fullscreenTarget != null && !fullscreen) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (context.mounted && fullscreenTrack.value == fullscreenTarget) {
+              fullscreenTrack.value = null;
+            }
+          });
+        }
+        final video =
+            track != null &&
+                track.hasVideo &&
+                display.value == _PlaybackDisplay.video
+            ? KeyedSubtree(
+                key: videoKey,
+                child: _MusicVideo(
+                  track,
+                  key: ValueKey((track.id, UiLanguage.of(context))),
+                  fullscreen: fullscreen,
+                  onTogglePlayback: controller.toggle,
+                  onToggleFullscreen: () =>
+                      fullscreenTrack.value = fullscreen ? null : track.id,
                 ),
-                Expanded(
-                  child: track == null
-                      ? Center(
-                          child: TextButton(
-                            onPressed: () => showQueue(context, controller),
-                            child: Text(context.tr('打开播放列表', 'Open queue')),
+              )
+            : null;
+        if (fullscreen && video != null) {
+          return _FullscreenMusicVideo(
+            video: video,
+            onExit: () => fullscreenTrack.value = null,
+          );
+        }
+        return _Atmosphere(
+          player: true,
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: SafeArea(
+              child: Column(
+                children: [
+                  _ModalHeader(
+                    title: context.tr('正在播放', 'Now playing'),
+                    label: context.tr('收起正在播放', 'Close now playing'),
+                    icon: Icons.keyboard_arrow_down_rounded,
+                    trailing: track == null
+                        ? null
+                        : _IconControl(
+                            label: context.tr(
+                              '更多播放操作',
+                              'More playback actions',
+                            ),
+                            icon: Icons.more_horiz_rounded,
+                            onPressed: () =>
+                                showTrackActions(context, controller, track),
                           ),
-                        )
-                      : _PlayerBody(
-                          controller: controller,
-                          track: track,
-                          snapshot: snapshot,
-                        ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    ),
-  );
+                  ),
+                  Expanded(
+                    child: track == null
+                        ? Center(
+                            child: TextButton(
+                              onPressed: () => showQueue(context, controller),
+                              child: Text(context.tr('打开播放列表', 'Open queue')),
+                            ),
+                          )
+                        : _PlayerBody(
+                            controller: controller,
+                            track: track,
+                            snapshot: snapshot,
+                            video: video,
+                            onDisplayChanged: (value) {
+                              display.value = value;
+                              fullscreenTrack.value = null;
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _PlayerBody extends StatelessWidget {
@@ -119,11 +164,15 @@ class _PlayerBody extends StatelessWidget {
     required this.controller,
     required this.track,
     required this.snapshot,
+    required this.video,
+    required this.onDisplayChanged,
   });
 
   final MusicController controller;
   final Track track;
   final MusicSnapshot snapshot;
+  final Widget? video;
+  final ValueChanged<_PlaybackDisplay> onDisplayChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -133,7 +182,12 @@ class _PlayerBody extends StatelessWidget {
     return ListView(
       padding: _pageInsets(context, top: 17),
       children: [
-        _PlaybackStage(controller, track),
+        _PlaybackStage(
+          controller,
+          track,
+          video: video,
+          onDisplayChanged: onDisplayChanged,
+        ),
         const SizedBox(height: 21),
         Row(
           children: [

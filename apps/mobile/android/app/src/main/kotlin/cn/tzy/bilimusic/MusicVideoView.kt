@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.TextureView
@@ -69,6 +70,8 @@ private class MusicVideoView(
     private var aspect: Float? = null
     private var disposed = false
     private var needsSeek = true
+    private var renderedFrame = false
+    private var bufferingSince: Long? = null
     private var video: ExoPlayer? = null
     private val sync = object : Runnable {
         override fun run() {
@@ -79,11 +82,14 @@ private class MusicVideoView(
 
     init {
         sizeChannel.setMethodCallHandler { call, result ->
-            if (call.method == "getAspectRatio") result.success(aspect?.toDouble())
-            else result.notImplemented()
+            when (call.method) {
+                "getAspectRatio" -> result.success(aspect?.toDouble())
+                "retryIfNeeded" -> result.success(retryIfNeeded())
+                else -> result.notImplemented()
+            }
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
-        message.setOnClickListener { if (video == null && !disposed) load() }
+        message.setOnClickListener { retryIfNeeded() }
         load()
     }
 
@@ -96,6 +102,8 @@ private class MusicVideoView(
     }
 
     private fun load() {
+        renderedFrame = false
+        bufferingSince = null
         message.isClickable = false
         message.text = loadingLabel
         message.visibility = View.VISIBLE
@@ -128,7 +136,11 @@ private class MusicVideoView(
                     sizeChannel.invokeMethod("aspectRatioChanged", ratio.toDouble())
                 }
 
-                override fun onRenderedFirstFrame() { message.visibility = View.GONE }
+                override fun onRenderedFirstFrame() {
+                    if (video !== picture) return
+                    renderedFrame = true
+                    message.visibility = View.GONE
+                }
                 override fun onPlayerError(error: PlaybackException) { main.post { if (video === picture) fail() } }
             })
             val item = MediaItem.fromUri(url)
@@ -157,6 +169,17 @@ private class MusicVideoView(
             needsSeek = false
         }
         picture.playWhenReady = playing
+        val buffering = playing && picture.playbackState == Player.STATE_BUFFERING
+        val now = SystemClock.elapsedRealtime()
+        bufferingSince = if (buffering) bufferingSince ?: now else null
+        val stalled = bufferingSince?.let { now - it >= 350 } == true
+        message.visibility = if (!renderedFrame || stalled) View.VISIBLE else View.GONE
+    }
+
+    private fun retryIfNeeded(): Boolean {
+        if (disposed || video != null || !message.isClickable) return false
+        load()
+        return true
     }
 
     private fun fit() {

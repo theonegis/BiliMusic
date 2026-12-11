@@ -139,6 +139,21 @@ ThemeData musicTheme(
 }
 
 ColorScheme _colors(BuildContext context) => Theme.of(context).colorScheme;
+
+Widget _trackPressFeedback(BuildContext context, ListTile tile) {
+  if (tile.onTap == null) return tile;
+  final theme = Theme.of(context);
+  return Theme(
+    data: theme.copyWith(
+      highlightColor: theme.colorScheme.primary.withValues(
+        alpha: MediaQuery.highContrastOf(context) ? .30 : .18,
+      ),
+      splashFactory: NoSplash.splashFactory,
+    ),
+    child: tile,
+  );
+}
+
 List<Color> _accentColors(BuildContext context, List<Color> colors) {
   final accent = Theme.of(context).extension<_AppearanceAccent>();
   return accent == null ? colors : colors.map(accent.tint).toList();

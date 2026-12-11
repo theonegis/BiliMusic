@@ -255,6 +255,7 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
                             : item.artist,
                         icon: Icons.play_arrow_rounded,
                         onTap: _busy ? null : () => unawaited(_play(item)),
+                        isTrack: true,
                       );
                     }
                     return _footer();
@@ -357,19 +358,23 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
     required String subtitle,
     required IconData icon,
     required VoidCallback? onTap,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 5),
-    child: SurfacePanel(
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-        leading: CoverArt(cover, size: 44),
-        title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: subtitle.isEmpty
-            ? null
-            : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: Icon(icon, size: 20),
-        onTap: onTap,
+    bool isTrack = false,
+  }) {
+    final tile = ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      leading: CoverArt(cover, size: 44),
+      title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: subtitle.isEmpty
+          ? null
+          : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: Icon(icon, size: 20),
+      onTap: onTap,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: SurfacePanel(
+        child: isTrack ? _trackPressFeedback(context, tile) : tile,
       ),
-    ),
-  );
+    );
+  }
 }

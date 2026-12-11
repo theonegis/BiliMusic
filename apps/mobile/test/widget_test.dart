@@ -15,16 +15,21 @@ import 'package:material_ui/material_ui.dart'
         BackdropFilter,
         BorderRadius,
         Brightness,
+        Center,
         CheckedPopupMenuItem,
         ClipRRect,
+        Colors,
         EditableText,
         BoxDecoration,
         DecoratedBox,
         RadialGradient,
         ListView,
+        Material,
+        MaterialApp,
         Offset,
         Scrollable,
         Size,
+        SizedBox,
         Theme,
         ValueKey;
 
@@ -114,6 +119,55 @@ const coast = {
 };
 
 void main() {
+  testWidgets(
+    'song row paints a theme highlight and keeps its action separate',
+    (tester) async {
+      final theme = musicTheme(Brightness.light, accent: ThemeAccent.blue);
+      final pressedColor = theme.colorScheme.primary.withAlpha(46);
+      const surfaceKey = ValueKey('track-press-surface');
+      var plays = 0;
+      var opens = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Material(
+            key: surfaceKey,
+            child: Center(
+              child: SizedBox(
+                width: 320,
+                child: TrackRow(
+                  Track.fromJson(coast),
+                  onTap: () => plays++,
+                  onMore: () => opens++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final surface = find.byKey(surfaceKey);
+      final paintsHighlight = paints
+        ..rect(color: Colors.transparent)
+        ..rect(color: pressedColor);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('海岸线')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(surface, paintsHighlight);
+      expect(plays, 0);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(surface, isNot(paintsHighlight));
+      expect(plays, 1);
+
+      await tester.tap(find.byTooltip('Track actions'));
+      await tester.pumpAndSettle();
+      expect(plays, 1);
+      expect(opens, 1);
+    },
+  );
+
   testWidgets(
     'queue shows temporary playback above the songs added by the user',
     (tester) async {
@@ -552,13 +606,24 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     const codec = StandardMethodCodec();
     int? viewId;
+    var created = 0;
+    var shouldRetry = false;
+    final fullscreenChanges = <bool>[];
     MethodChannel sizeChannel(int id) => MethodChannel('bilimusic/video/$id');
+    const windowChannel = MethodChannel('bilimusic/window');
+    messenger.setMockMethodCallHandler(windowChannel, (call) async {
+      expect(call.method, 'setVideoFullscreen');
+      fullscreenChanges.add(call.arguments as bool);
+      return null;
+    });
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
       call,
     ) async {
       if (call.method == 'create') {
+        created++;
         viewId = (call.arguments as Map)['id'] as int;
         messenger.setMockMethodCallHandler(sizeChannel(viewId!), (call) async {
+          if (call.method == 'retryIfNeeded') return shouldRetry;
           expect(call.method, 'getAspectRatio');
           return 2.0;
         });
@@ -571,6 +636,7 @@ void main() {
       return null;
     });
     addTearDown(() {
+      messenger.setMockMethodCallHandler(windowChannel, null);
       messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
       if (viewId != null) {
         messenger.setMockMethodCallHandler(sizeChannel(viewId!), null);
@@ -582,9 +648,11 @@ void main() {
           {'id': 7, 'track': coast},
         ],
         'current_id': 7,
+        'position_ms': 102000,
       },
     );
-    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
+    final controller = MusicController(gateway);
+    await tester.pumpWidget(BiliMusicApp(controller: controller));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('打开正在播放'));
     await tester.pumpAndSettle();
@@ -614,6 +682,46 @@ void main() {
     expect(portrait.height, lessThanOrEqualTo(800 * .58));
     expect(portrait.width, lessThan(wide.width));
     expect(tester.getCenter(frame).dx, closeTo(195, .01));
+
+    Future<void> doubleTapVideo() async {
+      await tester.tapAt(tester.getCenter(frame));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(tester.getCenter(frame));
+      await tester.pumpAndSettle();
+    }
+
+    final beforeFullscreen = gateway.requests.length;
+    await doubleTapVideo();
+    expect(fullscreenChanges, [true]);
+    expect(find.byTooltip('退出全屏'), findsOneWidget);
+    expect(find.text('歌词'), findsNothing);
+    expect(tester.getSize(frame).height, 780);
+    expect(created, 1);
+    expect(gateway.requests.length, beforeFullscreen);
+    expect(controller.position.value, 102000);
+
+    await tester.tapAt(tester.getCenter(frame));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(gateway.requests.last['op'], 'play');
+    controller.status.value = 'playing';
+    await tester.tapAt(tester.getCenter(frame));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(gateway.requests.last['op'], 'pause');
+
+    shouldRetry = true;
+    final beforeRetry = gateway.requests.length;
+    await tester.tapAt(tester.getCenter(frame));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(gateway.requests.length, beforeRetry);
+
+    await doubleTapVideo();
+    expect(fullscreenChanges, [true, false]);
+    expect(find.text('歌词'), findsOneWidget);
+    expect(find.byTooltip('退出全屏'), findsNothing);
+    expect(created, 1);
   });
 
   testWidgets('home cards and navigation share both horizontal edges', (

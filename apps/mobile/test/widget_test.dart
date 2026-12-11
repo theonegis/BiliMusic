@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Radius, TextDirection;
 
 import 'package:bilimusic/main.dart';
 import 'package:bilimusic/mobile_pages.dart';
@@ -243,6 +244,38 @@ void main() {
       expect(find.text(label), findsOneWidget);
       expect(gateway.requests.last, {'op': 'set_mode', 'mode': mode});
     }
+  });
+
+  testWidgets('a bottom-aligned song menu has square bottom corners', (
+    tester,
+  ) async {
+    final controller = MusicController(FakeGateway());
+    await tester.pumpWidget(BiliMusicApp(controller: controller));
+    await tester.pumpAndSettle();
+    unawaited(
+      showTrackActions(
+        tester.element(find.byType(HomePage)),
+        controller,
+        Track.fromJson(coast),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final playNext = find.text('下一首播放');
+    expect(playNext, findsOneWidget);
+    final panelClip = tester.widget<ClipRRect>(
+      find.ancestor(
+        of: playNext,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is ClipRRect && widget.child is BackdropFilter,
+        ),
+      ),
+    );
+    final corners = panelClip.borderRadius.resolve(TextDirection.ltr);
+    expect(corners.topLeft.x, greaterThan(0));
+    expect(corners.topRight, corners.topLeft);
+    expect(corners.bottomLeft, Radius.zero);
+    expect(corners.bottomRight, Radius.zero);
   });
 
   testWidgets('queue caches the selected segment without moving playback', (
@@ -748,6 +781,70 @@ void main() {
       },
     );
   }
+
+  testWidgets('the shell header shows the active tab title and actions', (
+    tester,
+  ) async {
+    const location = Size(390, 844);
+    tester.view.physicalSize = location;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final gateway = FakeGateway();
+    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
+    await tester.pumpAndSettle();
+
+    final settings = find.byTooltip('设置');
+    void expectInHeader(Finder control) {
+      expect(
+        tester.getCenter(control).dy,
+        closeTo(tester.getCenter(settings).dy, 1),
+      );
+    }
+
+    expectInHeader(find.text('首页').first);
+    expect(find.text('首页'), findsNWidgets(2));
+    expect(find.text('BiliMusic'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('queue-tab')));
+    await tester.pumpAndSettle();
+    expectInHeader(find.text('播放列表').first);
+    expect(find.text('播放列表'), findsNWidgets(2));
+    expectInHeader(find.byTooltip('搜索音乐'));
+    expectInHeader(find.text('清空'));
+
+    await tester.tap(find.text('音乐库'));
+    await tester.pumpAndSettle();
+    expectInHeader(find.text('音乐库').first);
+    expect(find.text('音乐库'), findsNWidgets(2));
+    expectInHeader(find.byTooltip('新建歌单'));
+    await tester.tap(find.byTooltip('新建歌单'));
+    await tester.pumpAndSettle();
+    expect(find.text('新建歌单'), findsOneWidget);
+  });
+
+  testWidgets('the playback dock uses the space above the bottom safe area', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+    tester.view.padding = tester.view.viewPadding;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    final entry = {'id': 7, 'track': coast};
+    final gateway = FakeGateway(snapshot: {'current': entry, 'queue': [entry]});
+    await tester.pumpWidget(BiliMusicApp(controller: MusicController(gateway)));
+    await tester.pumpAndSettle();
+
+    final dock = find.ancestor(
+      of: find.byKey(const ValueKey('queue-tab')),
+      matching: find.byType(SurfacePanel),
+    );
+    expect(tester.getRect(dock).bottom, inInclusiveRange(808, 810));
+  });
 
   testWidgets(
     'search retains its field space when the keyboard hides the dock',

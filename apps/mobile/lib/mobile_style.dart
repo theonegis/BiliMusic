@@ -246,6 +246,7 @@ class SurfacePanel extends StatelessWidget {
     this.color,
     this.gradient,
     this.radius = 20,
+    this.borderRadius,
     this.floating = false,
     this.emphasized = false,
     this.glass = false,
@@ -255,6 +256,7 @@ class SurfacePanel extends StatelessWidget {
   final Color? color;
   final Gradient? gradient;
   final double radius;
+  final BorderRadius? borderRadius;
   final bool floating;
   final bool emphasized;
   final bool glass;
@@ -265,9 +267,9 @@ class SurfacePanel extends StatelessWidget {
     final highContrast = MediaQuery.highContrastOf(context);
     final glassEnabled = glass && !highContrast;
     final light = _isLight(context);
-    final borderRadius = BorderRadius.circular(radius);
+    final corners = borderRadius ?? BorderRadius.circular(radius);
     final shape = RoundedRectangleBorder(
-      borderRadius: borderRadius,
+      borderRadius: corners,
       side: BorderSide(
         color: switch ((emphasized, highContrast, glassEnabled, light)) {
           (true, _, _, _) => colors.primary,
@@ -324,7 +326,7 @@ class SurfacePanel extends StatelessWidget {
       ),
       child: glassEnabled
           ? ClipRRect(
-              borderRadius: borderRadius,
+              borderRadius: corners,
               child: BackdropFilter(filter: _glassFilter, child: material),
             )
           : material,

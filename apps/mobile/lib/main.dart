@@ -50,7 +50,7 @@ class BiliMusicApp extends HookWidget {
                 routes: [
                   GoRoute(
                     path: '/queue',
-                    builder: (_, _) => QueuePage(controller),
+                    builder: (_, _) => QueuePage(controller, showHeader: false),
                   ),
                 ],
               ),

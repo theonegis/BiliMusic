@@ -27,6 +27,18 @@ part 'mobile_remote_library.dart';
 part 'mobile_lan_sync.dart';
 part 'mobile_audio_cache.dart';
 
+enum _MobileTab {
+  home,
+  queue,
+  library;
+
+  String title(BuildContext context) => switch (this) {
+    home => context.tr('首页', 'Home'),
+    queue => context.tr('播放列表', 'Queue'),
+    library => context.tr('音乐库', 'Library'),
+  };
+}
+
 class MobileShell extends StatelessWidget {
   const MobileShell({super.key, required this.controller, required this.shell});
 
@@ -36,6 +48,7 @@ class MobileShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = _colors(context);
+    final tab = _MobileTab.values[shell.currentIndex];
     return _Atmosphere(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -68,7 +81,7 @@ class MobileShell extends StatelessWidget {
                     const SizedBox(width: 9),
                     Expanded(
                       child: Text(
-                        'BiliMusic',
+                        tab.title(context),
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(
@@ -77,6 +90,13 @@ class MobileShell extends StatelessWidget {
                             ),
                       ),
                     ),
+                    if (tab == _MobileTab.queue) _QueueActions(controller),
+                    if (tab == _MobileTab.library)
+                      _IconControl(
+                        label: context.tr('新建歌单', 'New playlist'),
+                        onPressed: () => _editPlaylist(context, controller),
+                        icon: Icons.add_rounded,
+                      ),
                     _IconControl(
                       label: context.tr('设置', 'Settings'),
                       onPressed: () => context.push('/settings'),
@@ -100,7 +120,7 @@ class MobileShell extends StatelessWidget {
             return SafeArea(
               top: false,
               child: Padding(
-                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 8),
+                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 2),
                 child: SurfacePanel(
                   radius: 22,
                   glass: true,
@@ -153,18 +173,10 @@ class _NavigationDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final destinations = [
-      (context.tr('首页', 'Home'), Icons.home_outlined, Icons.home_rounded),
-      (
-        context.tr('播放列表', 'Queue'),
-        Icons.queue_music_rounded,
-        Icons.queue_music_rounded,
-      ),
-      (
-        context.tr('音乐库', 'Library'),
-        Icons.library_music_outlined,
-        Icons.library_music,
-      ),
+    const icons = [
+      (Icons.home_outlined, Icons.home_rounded),
+      (Icons.queue_music_rounded, Icons.queue_music_rounded),
+      (Icons.library_music_outlined, Icons.library_music),
     ];
     final colors = _colors(context);
     return Padding(
@@ -173,7 +185,7 @@ class _NavigationDock extends StatelessWidget {
         children: [
           for (
             var destination = 0;
-            destination < destinations.length;
+            destination < _MobileTab.values.length;
             ++destination
           )
             Expanded(
@@ -202,8 +214,8 @@ class _NavigationDock extends StatelessWidget {
                           ExcludeSemantics(
                             child: Icon(
                               index == destination
-                                  ? destinations[destination].$3
-                                  : destinations[destination].$2,
+                                  ? icons[destination].$2
+                                  : icons[destination].$1,
                               size: 21,
                               color: index == destination
                                   ? colors.primary
@@ -212,7 +224,7 @@ class _NavigationDock extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            destinations[destination].$1,
+                            _MobileTab.values[destination].title(context),
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: index == destination
@@ -296,12 +308,6 @@ class _MiniPlayer extends StatelessWidget {
   }
 }
 
-Widget _pageTitle(BuildContext context, String text) => Text(
-  text,
-  style: Theme.of(context).textTheme.headlineMedium
-      ?.copyWith(fontWeight: FontWeight.w800),
-);
-
 class HomePage extends StatelessWidget {
   const HomePage(this.controller, {super.key});
 
@@ -322,8 +328,6 @@ class HomePage extends StatelessWidget {
       return ListView(
         padding: _pageInsets(context),
         children: [
-          _pageTitle(context, context.tr('首页', 'Home')),
-          const SizedBox(height: 14),
           SurfacePanel(
             radius: 15,
             child: ListTile(
@@ -757,19 +761,6 @@ class LibraryPage extends StatelessWidget {
       return ListView(
         padding: _pageInsets(context),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: _pageTitle(context, context.tr('音乐库', 'Library')),
-              ),
-              _IconControl(
-                label: context.tr('新建歌单', 'New playlist'),
-                onPressed: () => _editPlaylist(context, controller),
-                icon: Icons.add_rounded,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
           if (liked != null) ...[
             SurfacePanel(
               color: _colors(context).primaryContainer,

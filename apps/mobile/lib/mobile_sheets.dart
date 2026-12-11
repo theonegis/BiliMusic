@@ -5,40 +5,47 @@ Future<T?> _surfaceSheet<T>(
   WidgetBuilder builder, {
   EdgeInsets margin = EdgeInsets.zero,
   Key? panelKey,
-}) => showModalBottomSheet<T>(
-  context: context,
-  useSafeArea: true,
-  isScrollControlled: true,
-  showDragHandle: false,
-  backgroundColor: Colors.transparent,
-  elevation: 0,
-  barrierColor: const Color(0x71101f29),
-  shape: margin == EdgeInsets.zero
-      ? RoundedRectangleBorder(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-          side: BorderSide(color: _colors(context).outlineVariant),
-        )
-      : null,
-  clipBehavior: margin == EdgeInsets.zero ? Clip.antiAlias : Clip.none,
-  builder: (context) => Padding(
-    padding: margin,
-    child: SurfacePanel(
-      key: panelKey,
-      radius: 26,
-      glass: true,
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const _SheetGrabber(),
-            Flexible(child: builder(context)),
-          ],
+}) {
+  final flushToEdge = margin == EdgeInsets.zero;
+  const radius = Radius.circular(26);
+  final borderRadius = flushToEdge
+      ? const BorderRadius.vertical(top: radius)
+      : const BorderRadius.all(radius);
+  return showModalBottomSheet<T>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    showDragHandle: false,
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    barrierColor: const Color(0x71101f29),
+    shape: flushToEdge
+        ? RoundedRectangleBorder(
+            borderRadius: borderRadius,
+            side: BorderSide(color: _colors(context).outlineVariant),
+          )
+        : null,
+    clipBehavior: flushToEdge ? Clip.antiAlias : Clip.none,
+    builder: (context) => Padding(
+      padding: margin,
+      child: SurfacePanel(
+        key: panelKey,
+        borderRadius: borderRadius,
+        glass: true,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const _SheetGrabber(),
+              Flexible(child: builder(context)),
+            ],
+          ),
         ),
       ),
     ),
-  ),
-);
+  );
+}
 
 class _SheetGrabber extends StatelessWidget {
   const _SheetGrabber();
@@ -88,10 +95,44 @@ Widget _sheetTitle(BuildContext context, String title, {Widget? action}) =>
 Future<void> showQueue(BuildContext context, MusicController controller) =>
     _sheet(context, (_) => QueuePage(controller));
 
-class QueuePage extends StatelessWidget {
-  const QueuePage(this.controller, {super.key});
+class _QueueActions extends StatelessWidget {
+  const _QueueActions(this.controller);
 
   final MusicController controller;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        tooltip: context.tr('搜索音乐', 'Search music'),
+        icon: const Icon(Icons.search_rounded),
+        onPressed: () => context.push('/search'),
+      ),
+      SignalBuilder(
+        builder: (context) => TextButton(
+          onPressed: controller.snapshot.value.queue.isEmpty
+              ? null
+              : () async {
+                  if (await _confirm(
+                    context,
+                    context.tr('清空播放列表？', 'Clear the queue?'),
+                  )) {
+                    await controller.command('clear_queue');
+                  }
+                },
+          child: Text(context.tr('清空', 'Clear')),
+        ),
+      ),
+    ],
+  );
+}
+
+class QueuePage extends StatelessWidget {
+  const QueuePage(this.controller, {super.key, this.showHeader = true});
+
+  final MusicController controller;
+  final bool showHeader;
 
   @override
   Widget build(BuildContext context) => SignalBuilder(
@@ -100,33 +141,12 @@ class QueuePage extends StatelessWidget {
       final rows = state.queue;
       return Column(
         children: [
-          _sheetTitle(
-            context,
-            context.tr('播放列表', 'Queue'),
-            action: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: context.tr('搜索音乐', 'Search music'),
-                  icon: const Icon(Icons.search_rounded),
-                  onPressed: () => context.push('/search'),
-                ),
-                TextButton(
-                  onPressed: state.queue.isEmpty
-                      ? null
-                      : () async {
-                          if (await _confirm(
-                            context,
-                            context.tr('清空播放列表？', 'Clear the queue?'),
-                          )) {
-                            await controller.command('clear_queue');
-                          }
-                        },
-                  child: Text(context.tr('清空', 'Clear')),
-                ),
-              ],
+          if (showHeader)
+            _sheetTitle(
+              context,
+              context.tr('播放列表', 'Queue'),
+              action: _QueueActions(controller),
             ),
-          ),
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: Padding(

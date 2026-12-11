@@ -993,7 +993,7 @@ void main() {
         matching: find.byType(SurfacePanel),
       );
       final isIOS = debugDefaultTargetPlatformOverride == TargetPlatform.iOS;
-      expect(tester.getRect(dock).bottom, isIOS ? 826 : 808);
+      expect(tester.getRect(dock).bottom, isIOS ? 808 : 792);
       expect(find.byTooltip('播放').hitTestable(), findsOneWidget);
       expect(tester.getCenter(queueTab).dy, lessThan(810));
       await tester.tap(queueTab);

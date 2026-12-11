@@ -375,7 +375,23 @@ fn prepare(
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(40))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let url = attempt.url();
+            let trusted = url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.port().is_none()
+                && url.host_str().is_some_and(|host| {
+                    ["bilivideo.com", "bilivideo.cn", "bilibili.com", "akamaized.net"]
+                        .iter()
+                        .any(|domain| host == *domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.')))
+                });
+            if attempt.previous().len() < 5 && trusted {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
         .map_err(|_| ServiceError::new("network", "无法初始化音频连接。"))?;
     try_streams(
@@ -414,7 +430,7 @@ fn try_streams<T>(
             Ok(prepared) => return Ok(prepared),
             Err(error) => error,
         };
-        if stream.cached_path.is_none() && error.code != "codec" {
+        if stream.cached_path.is_none() && error.code != "codec" && error.code != "redirect" {
             return Err(error);
         }
         previous_error = Some(error);
@@ -453,6 +469,9 @@ fn fetch(
         .map_err(|_| ServiceError::new("network", "音频载入失败，请检查网络后重试。"))?;
     if matches!(response.status().as_u16(), 401 | 403 | 404 | 410) {
         return Err(ServiceError::new("expired", "音频链接已经失效。"));
+    }
+    if response.status().is_redirection() {
+        return Err(ServiceError::new("redirect", "音频来源暂不可用。"));
     }
     if !response.status().is_success() {
         return Err(ServiceError::new("network", "音频来源暂不可用。"));

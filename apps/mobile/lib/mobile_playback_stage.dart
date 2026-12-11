@@ -289,7 +289,7 @@ class _TimedLyrics extends HookWidget {
             final active = lines.lastIndexWhere(
               (line) => line.time <= position,
             );
-            return _LyricLines(lines, active, result.data?['online'] == true);
+            return _LyricLines(lines, active);
           },
         );
       },
@@ -350,11 +350,10 @@ class _TimedLine {
 }
 
 class _LyricLines extends HookWidget {
-  const _LyricLines(this.lines, this.active, this.online);
+  const _LyricLines(this.lines, this.active);
 
   final List<_TimedLine> lines;
   final int active;
-  final bool online;
 
   @override
   Widget build(BuildContext context) {
@@ -440,14 +439,6 @@ class _LyricLines extends HookWidget {
             },
           ),
         ),
-        if (online)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Text(
-              context.tr('歌词来源 · LRCLIB', 'Lyrics from LRCLIB'),
-              style: Theme.of(context).textTheme.labelSmall,
-            ),
-          ),
       ],
     );
   }

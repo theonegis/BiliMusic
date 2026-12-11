@@ -410,7 +410,13 @@ impl Player {
                 .overflow_y_scroll()
                 .child(content)
         });
+        if window.focused(cx).is_none() {
+            self.main_focus.focus(window);
+        }
         column()
+            .id("main-window")
+            .key_context("MainWindow")
+            .track_focus(&self.main_focus)
             .size_full()
             .text_color(color.ink)
             .text_size(px(14.))
@@ -423,6 +429,12 @@ impl Player {
             .on_action(cx.listener(|this, _: &OpenFile, _, cx| this.pick_files(cx)))
             .on_action(cx.listener(|this, _: &ToggleMini, window, cx| this.switch_mini(window, cx)))
             .on_action(cx.listener(|this, _: &ImportLyrics, _, cx| this.import_lyrics(cx)))
+            .on_action(cx.listener(|this, _: &TogglePlayback, window, cx| {
+                this.toggle_playback(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &BlurInput, window, _| {
+                this.main_focus.focus(window);
+            }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 if this.lyrics_open {
                     this.toggle_lyrics_view(cx);
@@ -444,7 +456,7 @@ impl Player {
                     .font_weight(FontWeight::BOLD)
                     .child(
                         img(assets::brand_mark(dark))
-                            .size(px(24.))
+                            .size(px(16.))
                             .flex_shrink_0()
                             .object_fit(ObjectFit::Contain),
                     )
@@ -528,12 +540,11 @@ impl Player {
                                                             div()
                                                                 .text_size(px(16.))
                                                                 .line_height(relative(1.))
-                                                                .font_weight(FontWeight::BOLD)
                                                                 .child(text),
                                                         )
                                                         .selected(self.page == page)
                                                         .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
+                                                            move |this, _, window, cx| {
                                                                 if this.page != page {
                                                                     this.remote.reset(None);
                                                                     if page == Page::Library {
@@ -554,6 +565,7 @@ impl Player {
                                                                         &this.tx,
                                                                     );
                                                                 }
+                                                                this.main_focus.focus(window);
                                                                 cx.notify();
                                                             },
                                                         ))
@@ -631,7 +643,12 @@ impl Player {
                         control("lyrics-back", "icons/arrow-left.svg", tr(language, "返回", "Back"))
                             .flex_shrink_0()
                             .on_click(
-                                cx.listener(|player, _, _, cx| player.toggle_lyrics_view(cx)),
+                                cx.listener(|player, _, window, cx| {
+                                    player.toggle_lyrics_view(cx);
+                                    if player.lyrics_open {
+                                        player.main_focus.focus(window);
+                                    }
+                                }),
                             ),
                     )
                     .child(
@@ -663,10 +680,7 @@ impl Player {
                             .disabled(track.is_none() || self.lyric_importing)
                             .on_click(cx.listener(|player, _, _, cx| player.import_lyrics(cx))))
                     })
-                    .when(
-                        !self.video.enabled && matches!(self.lyrics, LyricStatus::Ready(ref lyrics) if lyrics.is_online()),
-                        |row| row.child(muted(tr(language, "歌词来源 · LRCLIB", "Lyrics from LRCLIB"), color).flex_shrink_0()),
-                    ),
+                    ,
             )
             .when_some(self.error.as_ref(), |view, message| {
                 view.child(self.error_bar(message, color, cx))
@@ -1870,8 +1884,9 @@ impl Player {
                                     )
                                     .child(
                                         label("cancel-list-name", tr(language, "取消", "Cancel"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
+                                            .on_click(cx.listener(|this, _, window, cx| {
                                                 this.name_editor = None;
+                                                this.main_focus.focus(window);
                                                 cx.notify();
                                             })),
                                     ),
@@ -2883,7 +2898,12 @@ impl Player {
                                 color,
                             ))
                             .on_click(
-                                cx.listener(|player, _, _, cx| player.toggle_lyrics_view(cx)),
+                                cx.listener(|player, _, window, cx| {
+                                    player.toggle_lyrics_view(cx);
+                                    if player.lyrics_open {
+                                        player.main_focus.focus(window);
+                                    }
+                                }),
                             ),
                     )
                     .child(track_labels(&current_title, &subtitle, color))

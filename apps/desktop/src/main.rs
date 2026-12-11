@@ -24,10 +24,10 @@ mod views;
 use bilimusic_core::{Engine, ThemeAccent, UiLanguage, lyrics};
 use font_picker::{FontPicker, InstalledFonts, SYSTEM_FONT};
 use gpui::{
-    App, Application, Context, Entity, Global, KeyBinding, Menu, MenuItem, PathPromptOptions,
-    PromptLevel, Render, ScrollHandle, ScrollStrategy, Subscription, TitlebarOptions,
-    UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowOptions, actions, prelude::*,
-    px, size,
+    App, Application, Context, Entity, FocusHandle, Global, KeyBinding, Menu, MenuItem,
+    PathPromptOptions, PromptLevel, Render, ScrollHandle, ScrollStrategy, Subscription,
+    TitlebarOptions, UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowOptions,
+    actions, prelude::*, px, size,
 };
 use gpui_component::{
     Root, Theme, ThemeMode,
@@ -62,7 +62,9 @@ actions!(
         RestoreMain,
         PinMini,
         ImportLyrics,
-        ToggleMiniPlayback
+        ToggleMiniPlayback,
+        TogglePlayback,
+        BlurInput
     ]
 );
 
@@ -138,6 +140,7 @@ struct Player {
     lan: lan_sync::LanSync,
     remote: remote_library::RemoteLibrary,
     mini: mini::Mini,
+    main_focus: FocusHandle,
     lyrics: LyricStatus,
     lyrics_open: bool,
     video: video::Video,
@@ -241,6 +244,7 @@ impl Player {
             lan: lan_sync::LanSync::default(),
             remote: remote_library::RemoteLibrary::default(),
             mini: mini::Mini::default(),
+            main_focus: cx.focus_handle(),
             lyrics: LyricStatus::default(),
             lyrics_open: false,
             video: video::Video::default(),
@@ -349,6 +353,9 @@ impl Player {
             focus.focus(window);
             focus
         });
+        if !self.mini.active() {
+            self.main_focus.focus(window);
+        }
         self._subscriptions = vec![
             cx.observe_window_appearance(window, |player, window, cx| {
                 if player.snapshot.theme == "system" {
@@ -682,6 +689,9 @@ impl Player {
     }
 
     fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.mini.active() {
+            self.main_focus.focus(window);
+        }
         self.set_playing(!self.wants_play, window, cx);
     }
 
@@ -972,7 +982,7 @@ impl Player {
         self.choose_remote_source(None, cx);
     }
 
-    fn save_playlist_name(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn save_playlist_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.name_editor else {
             return;
         };
@@ -997,6 +1007,7 @@ impl Player {
             }
             self.name_editor = None;
             self.error = None;
+            self.main_focus.focus(window);
             cx.notify();
         }
     }
@@ -1488,6 +1499,8 @@ fn main() {
             KeyBinding::new(&format!("{modifier}-shift-l"), ImportLyrics, None),
             KeyBinding::new("escape", RestoreMain, Some("MiniPlayer")),
             KeyBinding::new("space", ToggleMiniPlayback, Some("MiniPlayer")),
+            KeyBinding::new("space", TogglePlayback, Some("MainWindow && !Input")),
+            KeyBinding::new("escape", BlurInput, Some("MainWindow && Input")),
             KeyBinding::new(&format!("{modifier}-shift-p"), PinMini, Some("MiniPlayer")),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());

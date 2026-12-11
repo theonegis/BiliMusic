@@ -114,12 +114,10 @@ class MobileShell extends StatelessWidget {
             }
             final gutter = _gutter(context);
             final isIOS = Theme.of(context).platform == TargetPlatform.iOS;
-            // Use the upper part of the iOS bottom inset while clearing the home indicator.
+            // Leave space above the iOS home indicator on edge-to-edge screens.
             final bottomGap = isIOS
-                ? MediaQuery.paddingOf(context).bottom
-                      .clamp(2.0, 18.0)
-                      .toDouble()
-                : 2.0;
+                ? (MediaQuery.paddingOf(context).bottom > 0 ? 36.0 : 18.0)
+                : 18.0;
             return SafeArea(
               top: false,
               bottom: !isIOS,

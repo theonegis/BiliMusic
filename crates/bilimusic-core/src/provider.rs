@@ -731,16 +731,19 @@ fn playable_stream(data: &Value, track: &Track, skip: usize) -> Result<Value, Co
     }
     let mut streams: Vec<_> = audio
         .iter()
-        .filter_map(|item| {
+        .flat_map(|item| {
             let mime = item["mimeType"]
                 .as_str()
                 .or_else(|| item["mime_type"].as_str())
                 .unwrap_or("audio/mp4");
-            if !mime.starts_with("audio/") {
-                return None;
-            }
-            let url = stream_url(item)?;
-            Some((item["bandwidth"].as_u64().unwrap_or(0), url, mime))
+            let primary = item["baseUrl"].as_str().or_else(|| item["base_url"].as_str());
+            let backups = item["backupUrl"].as_array().or_else(|| item["backup_url"].as_array());
+            primary.into_iter()
+                .chain(backups.into_iter().flatten().filter_map(Value::as_str))
+                .filter(|_| mime.starts_with("audio/"))
+                .filter_map(|url| trusted_asset_url(url, &["bilivideo.com", "bilivideo.cn", "bilibili.com", "akamaized.net"]))
+                .map(|url| (item["bandwidth"].as_u64().unwrap_or(0), url, mime))
+                .collect::<Vec<_>>()
         })
         .collect();
     streams.sort_by_key(|(bandwidth, _, _)| std::cmp::Reverse(*bandwidth));
@@ -920,6 +923,27 @@ mod tests {
             playable_stream(&json!({}), &track, 0),
             Err(CoreError::Source(_))
         ));
+    }
+
+    #[test]
+    fn audio_backup_urls_are_available_as_fallback_candidates() {
+        let track = Track {
+            bvid: "BV1GJ411x7h7".into(),
+            cid: 1,
+            title: "示例".into(),
+            artist: String::new(),
+            cover_url: String::new(),
+            duration_ms: 10_000,
+            local_path: None,
+        };
+        let data = json!({"dash":{"audio":[{
+            "baseUrl":"https://cdn.bilivideo.com/main.m4s",
+            "backupUrl":["https://untrusted.example/file", "https://backup.bilivideo.com/audio.m4s"],
+            "bandwidth":120_000
+        }]}});
+        assert_eq!(playable_stream(&data, &track, 0).unwrap()["url"], "https://cdn.bilivideo.com/main.m4s");
+        assert_eq!(playable_stream(&data, &track, 1).unwrap()["url"], "https://backup.bilivideo.com/audio.m4s");
+        assert!(playable_stream(&data, &track, 2).is_err());
     }
 
     #[test]

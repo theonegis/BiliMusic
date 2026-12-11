@@ -181,7 +181,7 @@ pub(crate) enum Event {
     },
     Position(i64),
     Finished,
-    Failed(String),
+    Failed(ServiceError),
     Notice(String),
 }
 
@@ -236,7 +236,7 @@ impl Audio {
                         let _ = sender.send((generation, Command::Install(prepared)));
                     }
                     Err(error) => {
-                        let _ = replies.send((generation, Event::Failed(error.message)));
+                        let _ = replies.send((generation, Event::Failed(error)));
                     }
                 }
             }
@@ -378,40 +378,49 @@ fn prepare(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| ServiceError::new("network", "无法初始化音频连接。"))?;
+    try_streams(
+        |skip| call::<Stream>(engine, json!({"op":"stream","track":track,"skip":skip})),
+        |stream| fetch(&client, stream, track.duration_ms, &active),
+        &active,
+    )
+}
+
+fn try_streams<T>(
+    mut resolve: impl FnMut(usize) -> Result<Stream, ServiceError>,
+    mut load: impl FnMut(&Stream) -> Result<T, ServiceError>,
+    active: impl Fn() -> bool,
+) -> Result<T, ServiceError> {
     let mut previous_error = None;
     for skip in 0..3 {
         if !active() {
             break;
         }
-        // Resolve again for the first failed HTTP transfer. Later candidates
-        // use the provider's compatible format order stored in the core.
-        let stream = match call::<Stream>(engine, json!({"op":"stream","track":track,"skip":skip}))
-        {
+        let mut stream = match resolve(skip) {
             Ok(stream) => stream,
-            Err(error) => return Err(previous_error.unwrap_or(error)),
+            Err(error) if error.code == "no_audio_candidate" => {
+                return Err(previous_error.unwrap_or(error));
+            }
+            Err(error) => return Err(error),
         };
-        for attempt in 0..2 {
+        let mut result = load(&stream);
+        if result.as_ref().is_err_and(|error| error.code == "expired") {
             if !active() {
-                return Err(ServiceError::new("canceled", "已取消加载。"));
+                break;
             }
-            let candidate = if attempt == 0 {
-                fetch(&client, &stream, track.duration_ms, &active)
-            } else {
-                let refreshed =
-                    call::<Stream>(engine, json!({"op":"stream","track":track,"skip":skip}))?;
-                fetch(&client, &refreshed, track.duration_ms, &active)
-            };
-            match candidate {
-                Ok(source) => return Ok(source),
-                Err(error) => {
-                    let expired = error.code == "expired";
-                    previous_error = Some(error);
-                    if !expired {
-                        break;
-                    }
-                }
-            }
+            stream = resolve(skip)?;
+            result = load(&stream);
         }
+        let error = match result {
+            Ok(prepared) => return Ok(prepared),
+            Err(error) => error,
+        };
+        if stream.cached_path.is_none() && error.code != "codec" {
+            return Err(error);
+        }
+        previous_error = Some(error);
+    }
+    if !active() {
+        return Err(ServiceError::new("canceled", "已取消加载。"));
     }
     Err(previous_error.unwrap_or_else(|| ServiceError::new("canceled", "已取消加载。")))
 }
@@ -442,7 +451,7 @@ fn fetch(
     let mut response = request
         .send()
         .map_err(|_| ServiceError::new("network", "音频载入失败，请检查网络后重试。"))?;
-    if matches!(response.status().as_u16(), 401 | 403 | 410) {
+    if matches!(response.status().as_u16(), 401 | 403 | 404 | 410) {
         return Err(ServiceError::new("expired", "音频链接已经失效。"));
     }
     if !response.status().is_success() {
@@ -568,7 +577,9 @@ fn audio_loop(
                             }
                             state.install(prepared, output.as_ref().expect("opened output"), volume)
                         })();
-                        ready = Some(result.unwrap_or_else(Event::Failed));
+                        ready = Some(result.unwrap_or_else(|message| {
+                            Event::Failed(ServiceError::new("output", message))
+                        }));
                     }
                     Command::Playing(playing) => {
                         state.playing = playing;
@@ -617,7 +628,7 @@ fn audio_loop(
                     .is_some_and(|error| error.load(Ordering::Relaxed));
                 state.clear();
                 let event = if failed {
-                    Event::Failed("音频解码中断，请重试。".into())
+                    Event::Failed(ServiceError::new("decode", "音频解码中断，请重试。"))
                 } else {
                     Event::Finished
                 };
@@ -654,6 +665,62 @@ mod tests {
         let error = decode(Cursor::new(b"bad data"), "fixture".into(), 0)
             .err()
             .unwrap();
+        assert_eq!(error.code, "codec");
+    }
+
+    fn stream() -> Stream {
+        Stream {
+            url: String::new(),
+            headers: Default::default(),
+            quality: String::new(),
+            cached_path: None,
+        }
+    }
+
+    #[test]
+    fn expired_media_is_refreshed_once_at_the_same_quality() {
+        let mut resolved = Vec::new();
+        let mut loaded = 0;
+        let error = try_streams::<()>(
+            |index| {
+                resolved.push(index);
+                Ok(stream())
+            },
+            |_| {
+                loaded += 1;
+                Err(ServiceError::new("expired", "fixture"))
+            },
+            || true,
+        )
+        .unwrap_err();
+        assert_eq!(resolved, [0, 0]);
+        assert_eq!(loaded, 2);
+        assert_eq!(error.code, "expired");
+    }
+
+    #[test]
+    fn a_connection_failure_during_codec_fallback_stays_retryable() {
+        let mut errors = ["codec", "network"].into_iter();
+        let error = try_streams::<()>(
+            |_| Ok(stream()),
+            |_| Err(ServiceError::new(errors.next().unwrap(), "fixture")),
+            || true,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "network");
+    }
+
+    #[test]
+    fn exhausted_candidates_report_the_unsupported_audio() {
+        let error = try_streams::<()>(
+            |index| match index {
+                0 => Ok(stream()),
+                _ => Err(ServiceError::new("no_audio_candidate", "fixture")),
+            },
+            |_| Err(ServiceError::new("codec", "fixture")),
+            || true,
+        )
+        .unwrap_err();
         assert_eq!(error.code, "codec");
     }
 }

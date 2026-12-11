@@ -719,10 +719,18 @@ fn video_detail(data: &Value, bvid: &str, requested_page: Option<u32>) -> Result
 }
 
 fn playable_stream(data: &Value, track: &Track, skip: usize) -> Result<Value, CoreError> {
-    let mut streams: Vec<_> = data["dash"]["audio"]
+    let audio = &data["dash"]["audio"];
+    if data["dash"].get("audio").is_some() && audio.is_null() {
+        return Err(CoreError::NoAudio);
+    }
+    let audio = audio
         .as_array()
-        .into_iter()
-        .flatten()
+        .ok_or(CoreError::Source("该内容当前没有可用的音频流"))?;
+    if audio.is_empty() {
+        return Err(CoreError::NoAudio);
+    }
+    let mut streams: Vec<_> = audio
+        .iter()
         .filter_map(|item| {
             let mime = item["mimeType"]
                 .as_str()
@@ -736,9 +744,10 @@ fn playable_stream(data: &Value, track: &Track, skip: usize) -> Result<Value, Co
         })
         .collect();
     streams.sort_by_key(|(bandwidth, _, _)| std::cmp::Reverse(*bandwidth));
-    let (bandwidth, url, mime) = streams
-        .get(skip)
-        .ok_or(CoreError::Source("该内容当前没有可用的音频流"))?;
+    if streams.is_empty() {
+        return Err(CoreError::Source("该内容当前没有可用的音频流"));
+    }
+    let (bandwidth, url, mime) = streams.get(skip).ok_or(CoreError::NoAudioCandidate)?;
     let quality = if *bandwidth > 0 {
         format!("{} kbps", bandwidth / 1_000)
     } else {
@@ -899,7 +908,18 @@ mod tests {
             playable_stream(&data, &track, 1).unwrap()["url"],
             "https://cdn.bilivideo.com/low.m4s"
         );
-        assert!(playable_stream(&data, &track, 2).is_err());
+        assert!(matches!(
+            playable_stream(&data, &track, 2),
+            Err(CoreError::NoAudioCandidate)
+        ));
+        assert!(matches!(
+            playable_stream(&json!({"dash":{"audio":[]}}), &track, 0),
+            Err(CoreError::NoAudio)
+        ));
+        assert!(matches!(
+            playable_stream(&json!({}), &track, 0),
+            Err(CoreError::Source(_))
+        ));
     }
 
     #[test]

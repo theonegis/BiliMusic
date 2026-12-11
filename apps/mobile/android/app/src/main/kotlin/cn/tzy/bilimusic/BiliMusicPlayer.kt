@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -22,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal object NativeCore {
@@ -56,6 +58,41 @@ internal fun playbackError(message: String): JSONObject =
         "error", JSONObject().put("code", "playback").put("message", message),
     )
 
+private class PlaybackStreamRecovery {
+    enum class Action { RETRY, SKIP, STOP }
+
+    var candidate = 0
+        private set
+    private var refreshed = false
+    private var onlyUnsupported = true
+
+    fun confirmProgress() {
+        refreshed = false
+        onlyUnsupported = true
+    }
+
+    fun afterFailure(httpStatus: Int?, networkFailure: Boolean, unsupported: Boolean): Action {
+        if (networkFailure || httpStatus == 429) return Action.STOP
+        if (!refreshed && httpStatus in listOf(401, 403, 404, 410)) {
+            refreshed = true
+            return Action.RETRY
+        }
+        onlyUnsupported = onlyUnsupported && unsupported
+        if (candidate < 2) {
+            candidate++
+            return Action.RETRY
+        }
+        return if (onlyUnsupported) Action.SKIP else Action.STOP
+    }
+
+    fun shouldSkipSourceError(code: String): Boolean = when (code) {
+        "permission", "not_found" -> true
+        "no_audio" -> onlyUnsupported
+        "no_audio_candidate" -> candidate > 0 && onlyUnsupported
+        else -> false
+    }
+}
+
 @UnstableApi
 internal class BiliMusicPlayer private constructor(private val context: Context) {
     companion object {
@@ -87,14 +124,22 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
     private var loadedId: Long? = null
     private var recordedId: Long? = null
     private var wantsPlayback = false
-    private var candidate = 0
-    private var refreshed = false
+    private var streamRecovery = PlaybackStreamRecovery()
+    private var recoveryStartPosition: Long? = null
+    private val failedIds = linkedSetOf<Long>()
+    private var advancingAfterFailure = false
+    private var pendingSelections = 0
+    private var deferredUnavailable: DeferredUnavailable? = null
+    private var deferredEndGeneration: Int? = null
+    private var pauseRevision = 0
     private var status = "paused"
     private var quality = ""
     private var failure: String? = null
     private val events = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var callback: ((String) -> Unit)? = null
     var service: PlaybackService? = null
+
+    private data class DeferredUnavailable(val generation: Int, val reason: String, val message: String)
 
     init {
         val attributes = AudioAttributes.Builder()
@@ -107,7 +152,7 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && isCurrentMedia()) {
-                    perform(JSONObject().put("op", "next").put("natural", true))
+                    advanceAfterEnd()
                 }
             }
 
@@ -116,10 +161,12 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
+                val interrupted = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
                     reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
-                ) {
+                if (interrupted && isCurrentMedia()) {
+                    pauseRevision++
                     wantsPlayback = false
+                    capturePosition()
                     saveProgress()
                 }
             }
@@ -132,6 +179,13 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
             override fun run() {
                 if (status == "playing" && isCurrentMedia()) {
                     position = player.currentPosition
+                    recoveryStartPosition?.let { start ->
+                        if (position > start) {
+                            streamRecovery.confirmProgress()
+                            failedIds.clear()
+                            recoveryStartPosition = null
+                        }
+                    }
                     if (kotlin.math.abs(position - lastPersisted) >= 4_000) saveProgress()
                     publish()
                 }
@@ -252,11 +306,12 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
                 track?.let { media ->
                     failure = null
                     wantsPlayback = true
-                    if (ensureService()) {
-                        if (loadedId == currentId && isCurrentMedia()) {
+                    if (!advancingAfterFailure && ensureService()) {
+                        failedIds.clear()
+                        if (loadedId == currentId && isCurrentMedia() && player.playerError == null) {
                             player.play()
                             updateStatus()
-                        } else if (loadedId != currentId) {
+                        } else if (loadedId != currentId || player.playerError != null) {
                             load(media, position)
                         }
                     }
@@ -272,6 +327,7 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
                 val duration = track?.optLong("duration_ms") ?: 0
                 val requested = request.optLong("position_ms").coerceAtLeast(0)
                 position = if (duration > 0) requested.coerceAtMost(duration) else requested
+                if (recoveryStartPosition != null) recoveryStartPosition = position
                 if (isCurrentMedia()) player.seekTo(position)
                 saveProgress()
                 publish()
@@ -343,34 +399,47 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
     }
 
     private fun mutate(request: JSONObject, callback: ((JSONObject) -> Unit)? = null) {
+        val op = request.optString("op")
+        val start = op in setOf("play_now", "play_group", "replace_queue", "select", "next", "previous")
+        val selectionRevision = pauseRevision
+        if (start) pendingSelections++
         store.execute {
             val result = callCore(request)
             main.post {
+                if (start) pendingSelections--
                 val next = result.optJSONObject("data")
                 if (!result.optBoolean("ok") || next == null) {
                     callback?.invoke(result)
+                    if (start) resumeDeferredRecovery()
                     return@post
                 }
                 val oldId = currentId
                 snapshot = next
                 val changed = oldId != currentId
-                val op = request.optString("op")
-                if (op == "play_now" && !changed) {
+                val canStartSelection = start && (pauseRevision == selectionRevision || wantsPlayback)
+                val endedCurrent = !changed && deferredEndGeneration == generation
+                if (op == "play_now" && !changed && canStartSelection && !endedCurrent) {
                     perform(JSONObject().put("op", "play"), callback)
+                    resumeDeferredRecovery()
                     return@post
                 }
-                val start = op in setOf("play_now", "play_group", "replace_queue", "select", "next", "previous")
+                val recovering = op == "skip_unavailable"
                 val selected = track
-                if (changed || start) position = next.optLong("position_ms")
+                if (changed || start) {
+                    if (!recovering) failedIds.clear()
+                    advancingAfterFailure = false
+                    position = if (endedCurrent) 0L else next.optLong("position_ms")
+                }
                 when {
-                    selected != null && (start || changed && wantsPlayback) -> {
+                    selected != null && (canStartSelection || !start && changed && wantsPlayback) -> {
                         wantsPlayback = true
                         if (ensureService()) load(selected, position)
                     }
-                    changed -> reset()
+                    changed || start -> reset()
                 }
                 publish(includeSnapshot = true)
                 callback?.invoke(success())
+                if (start) resumeDeferredRecovery()
             }
         }
     }
@@ -391,20 +460,19 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
         }
     }
 
-    private fun load(track: JSONObject, position: Long, skip: Int = 0, refresh: Boolean = false) {
+    private fun load(track: JSONObject, position: Long, retry: Boolean = false) {
         val id = currentId ?: return
-        val request = ++generation
+        if (!retry) streamRecovery = PlaybackStreamRecovery()
+        val skip = streamRecovery.candidate
+        discardMedia()
+        val request = generation
         loadedId = id
-        recordedId = null
         lastPersisted = position
         this.position = position
-        candidate = skip
-        refreshed = refresh
+        recoveryStartPosition = position
         quality = ""
-        status = "buffering"
+        status = if (wantsPlayback) "buffering" else "paused"
         failure = null
-        player.stop()
-        player.clearMediaItems()
         publish()
         network.execute {
             val local = track.optString("local_path").takeIf { it.isNotBlank() && it != "null" }
@@ -419,7 +487,14 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
                 if (request != generation || id != currentId) return@post
                 val stream = result.optJSONObject("data")
                 if (!result.optBoolean("ok") || stream == null) {
-                    fail(result.optJSONObject("error")?.optString("message") ?: "没有可用的音轨")
+                    val details = result.optJSONObject("error")
+                    val code = details?.optString("code").orEmpty()
+                    val message = details?.optString("message") ?: "没有可用的音轨"
+                    if (streamRecovery.shouldSkipSourceError(code)) {
+                        skipUnavailable(code, message)
+                    } else {
+                        fail(message)
+                    }
                     return@post
                 }
                 val headers = stream.optJSONObject("headers") ?: JSONObject()
@@ -444,26 +519,41 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
         player.currentMediaItem?.mediaId == generation.toString() && currentId == loadedId
 
     private fun pause() {
+        pauseRevision++
         wantsPlayback = false
         player.pause()
         status = "paused"
+        capturePosition()
         saveProgress()
         publish()
     }
 
-    private fun reset() {
+    private fun capturePosition() {
+        if (isCurrentMedia()) {
+            val observed = player.currentPosition
+            if (observed > 0 || position == 0L) position = observed.coerceAtLeast(0)
+        }
+    }
+
+    private fun discardMedia() {
         generation++
-        wantsPlayback = false
         loadedId = null
         recordedId = null
         player.stop()
         player.clearMediaItems()
+    }
+
+    private fun reset() {
+        discardMedia()
+        wantsPlayback = false
+        advancingAfterFailure = false
         status = "paused"
         quality = ""
         failure = null
     }
 
     private fun retryStream(error: PlaybackException) {
+        capturePosition()
         val track = track ?: return
         val local = track.optString("local_path")
         if (local.isNotBlank() && local != "null") {
@@ -472,15 +562,72 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
         }
         val http = generateSequence<Throwable>(error) { it.cause }
             .filterIsInstance<InvalidResponseCodeException>().firstOrNull()
-        when {
-            !refreshed && http?.responseCode in listOf(401, 403, 404, 410) ->
-                load(track, position, candidate, refresh = true)
-            candidate < 2 -> load(track, position, candidate + 1, refresh = refreshed)
-            else -> fail("音频流暂时无法播放，请重试")
+        val networkFailure = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        val unsupported = http == null && error.errorCode in setOf(
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        )
+        when (streamRecovery.afterFailure(http?.responseCode, networkFailure, unsupported)) {
+            PlaybackStreamRecovery.Action.RETRY -> load(track, position, retry = true)
+            PlaybackStreamRecovery.Action.SKIP -> skipUnavailable("unsupported_audio", "没有可用的音轨")
+            PlaybackStreamRecovery.Action.STOP -> fail("音频流暂时无法播放，请重试")
+        }
+    }
+
+    private fun skipUnavailable(reason: String, message: String) {
+        if (pendingSelections > 0) {
+            capturePosition()
+            discardMedia()
+            deferredUnavailable = DeferredUnavailable(generation, reason, message)
+            return
+        }
+        val id = currentId
+        if (!wantsPlayback || id == null || !failedIds.add(id)) {
+            fail(message)
+            return
+        }
+        capturePosition()
+        saveProgress()
+        discardMedia()
+        val requestGeneration = generation
+        advancingAfterFailure = true
+        status = "buffering"
+        Log.i("BiliMusicPlayback", "Unavailable playback entry $id: $reason; trying the next entry")
+        publish()
+        mutate(JSONObject().put("op", "skip_unavailable").put("id", id)
+            .put("failed_ids", JSONArray(failedIds))) { response ->
+            if (currentId == id && generation == requestGeneration) {
+                fail(if (response.optBoolean("ok")) "播放列表中没有后续可播放的曲目\n$message" else message)
+            }
+        }
+    }
+
+    private fun resumeDeferredRecovery() {
+        if (pendingSelections != 0) return
+        val deferred = deferredUnavailable
+        val ended = deferredEndGeneration
+        deferredUnavailable = null
+        deferredEndGeneration = null
+        if (deferred != null && deferred.generation == generation) {
+            skipUnavailable(deferred.reason, deferred.message)
+        }
+        if (ended == generation) advanceAfterEnd()
+    }
+
+    private fun advanceAfterEnd() {
+        if (!wantsPlayback) return
+        if (pendingSelections > 0) {
+            deferredEndGeneration = generation
+        } else {
+            perform(JSONObject().put("op", "next").put("natural", true))
         }
     }
 
     private fun fail(message: String) {
+        capturePosition()
+        saveProgress()
         reset()
         status = "error"
         failure = message

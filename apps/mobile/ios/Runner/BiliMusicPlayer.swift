@@ -1,6 +1,7 @@
 import AVFoundation
 import Flutter
 import MediaPlayer
+import OSLog
 import UIKit
 import WidgetKit
 
@@ -30,7 +31,49 @@ private func core(_ request: Json) -> Json {
   jsonText(request).withCString { rustResponse(bilimusic_call($0)) }
 }
 
+struct PlaybackStreamRecovery {
+  enum Action { case retry, skip, stop }
+
+  private(set) var candidate = 0
+  private var refreshed = false
+  private var onlyUnsupported = true
+
+  mutating func confirmProgress() {
+    refreshed = false
+    onlyUnsupported = true
+  }
+
+  mutating func afterFailure(httpStatus: Int?, networkFailure: Bool = false, unsupported: Bool) -> Action {
+    if networkFailure || httpStatus == 429 { return .stop }
+    if !refreshed, let httpStatus, [401, 403, 404, 410].contains(httpStatus) {
+      refreshed = true
+      return .retry
+    }
+    onlyUnsupported = onlyUnsupported && unsupported
+    if candidate < 2 {
+      candidate += 1
+      return .retry
+    }
+    return onlyUnsupported ? .skip : .stop
+  }
+
+  func shouldSkipSourceError(_ code: String) -> Bool {
+    switch code {
+    case "permission", "not_found": true
+    case "no_audio": onlyUnsupported
+    case "no_audio_candidate": candidate > 0 && onlyUnsupported
+    default: false
+    }
+  }
+}
+
 final class BiliMusicPlayer: NSObject, MobileHostApi {
+  private struct DeferredUnavailable {
+    let generation: Int
+    let reason: String
+    let message: String
+  }
+
   private let store = DispatchQueue(label: "cn.tzy.bilimusic.state")
   private let network = DispatchQueue(label: "cn.tzy.bilimusic.source", attributes: .concurrent)
   private let cacheNetwork = DispatchQueue(label: "cn.tzy.bilimusic.audio-cache")
@@ -40,6 +83,8 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   private var snapshot: Json = [:]
   private var eventSequence: Int64 = 0
   private var generation = 0
+  private var seekGeneration = 0
+  private var positionObservable = false
   private var lastPersisted: Int64 = 0
   private var position: Int64 = 0
   private var loadedID: Int64?
@@ -56,8 +101,15 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   private var stateObserver: NSKeyValueObservation?
   private var periodic: Any?
   private var callback: MobileFlutterApi?
-  private var candidate = 0
-  private var refreshed = false
+  private var streamRecovery = PlaybackStreamRecovery()
+  private var recoveryStartPosition: Int64?
+  private var failedIDs = Set<Int64>()
+  private var advancingAfterFailure = false
+  private var pendingSelections = 0
+  private var deferredUnavailable: DeferredUnavailable?
+  private var deferredEndGeneration: Int?
+  private var pauseRevision = 0
+  private let playbackLog = Logger(subsystem: "cn.tzy.bilimusic", category: "playback")
   private var artwork: MPMediaItemArtwork?
   private var artworkURL: String?
   private let initialization: Json
@@ -81,6 +133,9 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
     }
     NotificationCenter.default.addObserver(
       self, selector: #selector(ended(_:)), name: .AVPlayerItemDidPlayToEndTime, object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(failedToEnd(_:)), name: .AVPlayerItemFailedToPlayToEndTime, object: nil
     )
     NotificationCenter.default.addObserver(
       self, selector: #selector(interruption(_:)), name: AVAudioSession.interruptionNotification, object: nil
@@ -185,9 +240,10 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
         error = nil
         wantsPlayback = true
         interrupted = false
+        if advancingAfterFailure { completion?(success()); return }
+        failedIDs.removeAll()
         if loadedID == currentID, let item = player.currentItem, item.status != .failed {
-          activateAudio()
-          player.play()
+          if activateAudio() { player.play() }
           playbackStatusChanged()
         } else if loadedID != currentID || player.currentItem != nil {
           load(track, position: position)
@@ -201,6 +257,7 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
       let duration = (currentTrack?["duration_ms"] as? NSNumber)?.int64Value ?? 0
       let value = (request["position_ms"] as? NSNumber)?.int64Value ?? 0
       position = max(0, duration > 0 ? min(value, duration) : value)
+      if recoveryStartPosition != nil { recoveryStartPosition = position }
       if let id = currentID, id == loadedID, player.currentItem != nil {
         seekItem(to: position)
       }
@@ -213,37 +270,40 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   }
 
   private func mutate(_ request: Json, completion: ((Json) -> Void)?) {
+    let op = request["op"] as? String ?? ""
+    let wantsStart = ["play_now", "play_group", "replace_queue", "select", "next", "previous"].contains(op)
+    let selectionRevision = pauseRevision
+    if wantsStart { pendingSelections += 1 }
     store.async {
       let result = core(request)
       DispatchQueue.main.async {
+        if wantsStart { self.pendingSelections -= 1 }
+        defer { if wantsStart { self.resumeDeferredRecovery() } }
         guard result["ok"] as? Bool == true, let next = result["data"] as? Json else {
           completion?(result)
           return
         }
-        let op = request["op"] as? String ?? ""
         let old = self.currentID
         self.snapshot = next
         let changed = old != self.currentID
-        if op == "play_now" && !changed {
+        let canStartSelection = wantsStart && (self.pauseRevision == selectionRevision || self.wantsPlayback)
+        let endedCurrent = !changed && self.deferredEndGeneration == self.generation
+        if op == "play_now" && !changed && canStartSelection && !endedCurrent {
           self.perform(["op": "play"], completion: completion)
           return
         }
-        let wantsStart = ["play_now", "play_group", "replace_queue", "select", "next", "previous"].contains(op)
+        let recovering = op == "skip_unavailable"
         if changed || wantsStart {
-          self.position = (next["position_ms"] as? NSNumber)?.int64Value ?? 0
+          if !recovering { self.failedIDs.removeAll() }
+          self.advancingAfterFailure = false
+          self.position = endedCurrent ? 0 : (next["position_ms"] as? NSNumber)?.int64Value ?? 0
         }
-        if let track = self.currentTrack, wantsStart || (changed && self.wantsPlayback) {
+        if let track = self.currentTrack, canStartSelection || (!wantsStart && changed && self.wantsPlayback) {
           self.wantsPlayback = true
-          self.interrupted = false
           self.load(track, position: self.position)
-        } else if changed {
-          self.generation += 1
+        } else if changed || wantsStart {
+          self.discardItem()
           self.wantsPlayback = false
-          self.loadedID = nil
-          self.recordedID = nil
-          self.player.pause()
-          self.player.replaceCurrentItem(with: nil)
-          self.assetLoader = nil
           self.status = "paused"
           self.error = nil
           self.quality = ""
@@ -255,30 +315,29 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   }
 
   private func pause() {
+    pauseRevision += 1
     wantsPlayback = false
     interrupted = false
     player.pause()
     status = "paused"
+    capturePosition()
     persistProgress()
     publish()
   }
 
-  private func load(_ track: Json, position: Int64, skip: Int = 0, refresh: Bool = false) {
-    generation += 1
-    let request = generation
+  private func load(_ track: Json, position: Int64, retry: Bool = false) {
     guard let id = currentID else { return }
+    if !retry { streamRecovery = PlaybackStreamRecovery() }
+    let skip = streamRecovery.candidate
+    discardItem()
+    let request = generation
     loadedID = id
-    recordedID = nil
     self.position = position
+    recoveryStartPosition = position
     lastPersisted = position
-    candidate = skip
-    refreshed = refresh
     quality = ""
-    status = "buffering"
+    status = wantsPlayback ? "buffering" : "paused"
     error = nil
-    player.pause()
-    player.replaceCurrentItem(with: nil)
-    assetLoader = nil
     publish()
     network.async {
       let result: Json
@@ -291,7 +350,14 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
         guard self.generation == request, self.currentID == id else { return }
         guard result["ok"] as? Bool == true, let stream = result["data"] as? Json,
               let source = stream["url"] as? String, let url = URL(string: source) else {
-          self.fail((result["error"] as? Json)?["message"] as? String ?? "没有可用的音轨")
+          let details = result["error"] as? Json
+          let code = details?["code"] as? String ?? ""
+          let message = details?["message"] as? String ?? "没有可用的音轨"
+          if self.streamRecovery.shouldSkipSourceError(code) {
+            self.skipUnavailable(reason: code, message: message)
+          } else {
+            self.fail(message)
+          }
           return
         }
         self.quality = stream["quality"] as? String ?? ""
@@ -319,59 +385,138 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
           self.seekItem(to: desiredPosition) {
             guard self.generation == generation else { return }
             if self.wantsPlayback && !self.interrupted {
-              self.activateAudio()
-              self.player.play()
+              if self.activateAudio() { self.player.play() }
             }
             self.playbackStatusChanged()
           }
         } else if item.status == .failed {
-          self.retryStream()
+          self.retryStream(item.error)
         }
       }
     }
     player.replaceCurrentItem(with: item)
   }
 
-  private func retryStream() {
+  private func retryStream(_ error: Error?) {
+    capturePosition()
     guard let track = currentTrack, track["local_path"] is NSNull || track["local_path"] == nil else {
       fail("无法播放该音频文件")
       return
     }
+    let mediaError = error as? AVError
     let statusCode = assetLoader?.lastHttpError
-    if !refreshed, let code = statusCode, [401, 403, 404, 410].contains(code) {
-      load(track, position: position, skip: candidate, refresh: true)
-    } else if candidate < 2 {
-      load(track, position: position, skip: candidate + 1, refresh: refreshed)
-    } else {
+    let underlying = (error as NSError?)?.userInfo[NSUnderlyingErrorKey] as? Error
+    let urlError = (error as? URLError) ?? (underlying as? URLError)
+    let networkFailure = urlError.map {
+      [URLError.notConnectedToInternet, .networkConnectionLost, .timedOut,
+       .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains($0.code)
+    } ?? false
+    let unsupported = statusCode == nil && (
+      mediaError?.code == .decoderNotFound ||
+      mediaError?.code == .fileFormatNotRecognized ||
+      mediaError?.code == .operationNotSupportedForAsset
+    )
+    switch streamRecovery.afterFailure(
+      httpStatus: statusCode, networkFailure: networkFailure, unsupported: unsupported
+    ) {
+    case .retry:
+      load(track, position: position, retry: true)
+    case .skip:
+      skipUnavailable(reason: "unsupported_audio", message: "没有可用的音轨")
+    case .stop:
       fail("音频流暂时无法播放，请重试")
     }
   }
 
-  private func seekItem(to millis: Int64, completion: (() -> Void)? = nil) {
-    let time = CMTime(value: millis, timescale: 1000)
-    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
-      DispatchQueue.main.async { completion?() }
+  private func skipUnavailable(reason: String, message: String) {
+    if pendingSelections > 0 {
+      capturePosition()
+      discardItem()
+      deferredUnavailable = DeferredUnavailable(generation: generation, reason: reason, message: message)
+      return
+    }
+    guard wantsPlayback, let id = currentID, failedIDs.insert(id).inserted else {
+      fail(message)
+      return
+    }
+    capturePosition()
+    persistProgress()
+    discardItem()
+    let requestGeneration = generation
+    advancingAfterFailure = true
+    status = "buffering"
+    playbackLog.notice("Unavailable playback entry \(id): \(reason, privacy: .public); trying the next entry")
+    publish()
+    mutate(["op": "skip_unavailable", "id": id, "failed_ids": failedIDs.sorted()]) { response in
+      if self.currentID == id && self.generation == requestGeneration {
+        self.fail(response["ok"] as? Bool == true ? "播放列表中没有后续可播放的曲目\n\(message)" : message)
+      }
     }
   }
 
-  private func activateAudio() {
+  private func resumeDeferredRecovery() {
+    guard pendingSelections == 0 else { return }
+    let deferred = deferredUnavailable
+    let ended = deferredEndGeneration
+    deferredUnavailable = nil
+    deferredEndGeneration = nil
+    if let deferred, deferred.generation == generation {
+      skipUnavailable(reason: deferred.reason, message: deferred.message)
+    }
+    if ended == generation { advanceAfterEnd() }
+  }
+
+  private func seekItem(to millis: Int64, completion: (() -> Void)? = nil) {
+    let itemGeneration = generation
+    seekGeneration += 1
+    let seek = seekGeneration
+    positionObservable = false
+    let time = CMTime(value: millis, timescale: 1000)
+    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+      DispatchQueue.main.async {
+        guard self.generation == itemGeneration else { return }
+        if self.seekGeneration == seek { self.positionObservable = true }
+        completion?()
+      }
+    }
+  }
+
+  private func activateAudio() -> Bool {
     let audio = AVAudioSession.sharedInstance()
     do {
       try audio.setCategory(.playback)
       try audio.setActive(true)
+      return true
     } catch {
       fail("无法启用系统音频会话")
+      return false
     }
   }
 
-  private func fail(_ message: String) {
+  private func capturePosition() {
+    guard positionObservable, loadedID == currentID, player.currentItem != nil else { return }
+    let seconds = player.currentTime().seconds
+    guard seconds.isFinite, seconds >= 0, seconds != 0 || position == 0 else { return }
+    position = Int64(seconds * 1000)
+  }
+
+  private func discardItem() {
     generation += 1
-    wantsPlayback = false
+    positionObservable = false
     loadedID = nil
+    recordedID = nil
     itemObserver = nil
     player.pause()
     player.replaceCurrentItem(with: nil)
     assetLoader = nil
+  }
+
+  private func fail(_ message: String) {
+    capturePosition()
+    persistProgress()
+    discardItem()
+    wantsPlayback = false
+    advancingAfterFailure = false
     status = "error"
     error = message
     publish()
@@ -379,7 +524,7 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
 
   private func playbackStatusChanged() {
     guard error == nil else { return }
-    if player.timeControlStatus == .playing {
+    if player.timeControlStatus == .playing && loadedID == currentID && player.currentItem != nil {
       status = "playing"
       if let id = currentID, id != recordedID {
         recordedID = id
@@ -394,10 +539,15 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   }
 
   private func tick(_ time: CMTime) {
-    guard let id = currentID, id == loadedID, status == "playing" else { return }
+    guard let id = currentID, id == loadedID, status == "playing", positionObservable else { return }
     let seconds = time.seconds
     guard seconds.isFinite && seconds >= 0 else { return }
     position = Int64(seconds * 1000)
+    if let start = recoveryStartPosition, position > start {
+      streamRecovery.confirmProgress()
+      failedIDs.removeAll()
+      recoveryStartPosition = nil
+    }
     if abs(position - lastPersisted) >= 4_000 { persistProgress() }
     publish()
   }
@@ -410,8 +560,26 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
   }
 
   @objc private func ended(_ notification: Notification) {
-    guard let item = notification.object as? AVPlayerItem, item === player.currentItem else { return }
-    perform(["op": "next", "natural": true])
+    DispatchQueue.main.async {
+      guard let item = notification.object as? AVPlayerItem, item === self.player.currentItem else { return }
+      self.advanceAfterEnd()
+    }
+  }
+
+  private func advanceAfterEnd() {
+    guard wantsPlayback, !interrupted else { return }
+    if pendingSelections > 0 {
+      deferredEndGeneration = generation
+    } else {
+      perform(["op": "next", "natural": true])
+    }
+  }
+
+  @objc private func failedToEnd(_ notification: Notification) {
+    DispatchQueue.main.async {
+      guard let item = notification.object as? AVPlayerItem, item === self.player.currentItem else { return }
+      self.retryStream(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error ?? item.error)
+    }
   }
 
   @objc private func interruption(_ notification: Notification) {
@@ -419,6 +587,7 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
     if type == AVAudioSession.InterruptionType.began.rawValue {
       interrupted = true
       player.pause()
+      capturePosition()
       persistProgress()
       playbackStatusChanged()
     } else {
@@ -427,9 +596,9 @@ final class BiliMusicPlayer: NSObject, MobileHostApi {
         rawValue: notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
       )
       if wantsPlayback && options.contains(.shouldResume) {
-        activateAudio()
-        player.play()
+        if activateAudio() { player.play() }
       } else {
+        pauseRevision += 1
         wantsPlayback = false
       }
       playbackStatusChanged()

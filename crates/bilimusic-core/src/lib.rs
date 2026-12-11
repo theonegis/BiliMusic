@@ -32,6 +32,10 @@ pub enum CoreError {
     NotFound(&'static str),
     #[error("{0}")]
     Source(&'static str),
+    #[error("该内容当前没有可用的音频流")]
+    NoAudio,
+    #[error("该内容当前没有可用的音频流")]
+    NoAudioCandidate,
     #[error("{0}")]
     Permission(&'static str),
     #[error("{0}")]
@@ -64,6 +68,8 @@ impl CoreError {
             Self::Invalid(_) => "invalid_input",
             Self::NotFound(_) => "not_found",
             Self::Source(_) => "source_unavailable",
+            Self::NoAudio => "no_audio",
+            Self::NoAudioCandidate => "no_audio_candidate",
             Self::Permission(_) => "permission",
             Self::Account(_) => "account_required",
             Self::Lan(_) => "lan_sync",

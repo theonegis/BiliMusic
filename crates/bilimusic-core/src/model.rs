@@ -320,6 +320,10 @@ pub(crate) enum Request {
         #[serde(default)]
         natural: bool,
     },
+    SkipUnavailable {
+        id: i64,
+        failed_ids: Vec<i64>,
+    },
     Previous,
     Progress {
         id: i64,

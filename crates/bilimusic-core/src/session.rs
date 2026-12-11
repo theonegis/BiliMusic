@@ -1,6 +1,6 @@
 use rand::seq::{IndexedRandom, SliceRandom};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::CoreError;
 use crate::lan_library::{LanLibrary, LanPlaylist, occurrence_keys, shared_track, track_key};
@@ -90,28 +90,36 @@ impl Shuffle {
         }
     }
 
-    fn next(&mut self, queue: &[QueueEntry], current: Option<i64>) -> Option<i64> {
+    fn next(
+        &mut self,
+        queue: &[QueueEntry],
+        current: Option<i64>,
+        excluded: &HashSet<i64>,
+    ) -> Option<i64> {
+        self.priority.retain(|id| !excluded.contains(id));
+        self.forward.retain(|id| !excluded.contains(id));
         if let Some(next) = self.priority.pop() {
             return Some(next);
         }
         if let Some(next) = self.forward.pop() {
             return Some(next);
         }
-        let mut available: Vec<_> = queue
+        let candidates = queue
             .iter()
             .map(|entry| entry.id)
+            .filter(|id| !excluded.contains(id));
+        let mut available: Vec<_> = candidates
+            .clone()
             .filter(|id| !self.seen.contains(id))
             .collect();
         if available.is_empty() {
             self.seen.clear();
-            available.extend(
-                queue
-                    .iter()
-                    .map(|entry| entry.id)
-                    .filter(|id| Some(*id) != current),
-            );
+            available.extend(candidates.filter(|id| Some(*id) != current));
         }
-        available.choose(&mut rand::rng()).copied().or(current)
+        available
+            .choose(&mut rand::rng())
+            .copied()
+            .or_else(|| current.filter(|id| !excluded.contains(id)))
     }
 }
 
@@ -215,6 +223,7 @@ impl Session {
                 self.reset_shuffle();
             }
             Request::Next { natural } => self.next(natural),
+            Request::SkipUnavailable { id, failed_ids } => self.skip_unavailable(id, failed_ids),
             Request::Previous => self.previous(),
             Request::Progress { id, position_ms } => {
                 if self.current_id == Some(id) {
@@ -637,10 +646,52 @@ impl Session {
         }
         let reference = self.queue_reference_id();
         let next = match self.mode {
-            Mode::Shuffle => self.shuffle.next(&self.queue, reference),
-            _ => self.next_in_order(),
+            Mode::Shuffle => self.shuffle.next(&self.queue, reference, &HashSet::new()),
+            _ => self.next_in_order(&HashSet::new()),
         };
         self.advance_to(next.filter(|id| Some(*id) != self.detached_queue_id));
+    }
+
+    fn skip_unavailable(&mut self, id: i64, failed_ids: Vec<i64>) {
+        if self.current_id != Some(id) {
+            return;
+        }
+        let mut excluded: HashSet<_> = failed_ids.into_iter().collect();
+        excluded.insert(id);
+        excluded.extend(self.detached_queue_id);
+        if let Some(temporary) = &self.temporary {
+            if let Some(next) = self
+                .shuffle
+                .priority
+                .iter()
+                .rev()
+                .find(|candidate| !excluded.contains(*candidate))
+                .copied()
+            {
+                self.advance_to(Some(next));
+                return;
+            }
+            if let Some(next) = temporary
+                .entries
+                .iter()
+                .skip_while(|entry| entry.id != id)
+                .find(|entry| !excluded.contains(&entry.id))
+            {
+                self.set_current(Some(next.id));
+                return;
+            }
+        }
+        let reference = self.queue_reference_id();
+        let next = match self.mode {
+            Mode::Shuffle => self.shuffle.next(&self.queue, reference, &excluded),
+            _ => self.next_in_order(&excluded),
+        };
+        if let Some(next) = next {
+            self.advance_to(Some(next));
+            if self.shuffle.back.last() == Some(&id) {
+                self.shuffle.back.pop();
+            }
+        }
     }
 
     fn neighboring_temporary_track(&self, offset: isize) -> Option<i64> {
@@ -655,9 +706,11 @@ impl Session {
             .map(|entry| entry.id)
     }
 
-    fn next_in_order(&self) -> Option<i64> {
+    fn next_in_order(&self, excluded: &HashSet<i64>) -> Option<i64> {
         let index = self.queue_reference_index().map_or(0, |index| index + 1);
-        let available = |entry: &&QueueEntry| Some(entry.id) != self.detached_queue_id;
+        let available = |entry: &&QueueEntry| {
+            Some(entry.id) != self.detached_queue_id && !excluded.contains(&entry.id)
+        };
         self.queue
             .iter()
             .skip(index)
@@ -720,7 +773,7 @@ impl Session {
         serde_json::json!({
             "queue": queue, "current_id": self.current_id, "position_ms": self.position_ms,
             "current": self.current_entry(),
-            "next_list_id": self.temporary.as_ref().and_then(|_| self.next_in_order()),
+            "next_list_id": self.temporary.as_ref().and_then(|_| self.next_in_order(&HashSet::new())),
             "mode": self.mode, "history": self.history, "playlists": self.playlists,
             "theme": self.theme, "theme_accent": self.theme_accent,
             "ui_language": self.ui_language, "ui_font": self.ui_font,

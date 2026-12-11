@@ -281,6 +281,75 @@ fn natural_completion_and_repeat_modes_have_distinct_transitions() {
 }
 
 #[test]
+fn unavailable_tracks_stop_without_repeating_or_losing_the_last_position() {
+    for mode in ["order", "repeat_one", "repeat_all", "shuffle"] {
+        let dir = tempdir().unwrap();
+        let engine = Engine::open(dir.path()).unwrap();
+        let initial = call(
+            &engine,
+            json!({"op":"replace_queue","tracks":[track(1),track(2),track(3)]}),
+        );
+        call(&engine, json!({"op":"set_mode","mode":mode}));
+        let mut id = initial["current_id"].as_i64().unwrap();
+        let mut failed = vec![];
+        for _ in 0..2 {
+            failed.push(id);
+            let next = call(
+                &engine,
+                json!({"op":"skip_unavailable","id":id,"failed_ids":failed}),
+            );
+            id = next["current_id"].as_i64().unwrap();
+            assert!(!failed.contains(&id), "{mode}");
+            assert_eq!(next["queue"], initial["queue"]);
+        }
+        call(
+            &engine,
+            json!({"op":"progress","id":id,"position_ms":4_321}),
+        );
+        failed.push(id);
+        let stopped = call(
+            &engine,
+            json!({"op":"skip_unavailable","id":id,"failed_ids":failed}),
+        );
+        assert_eq!(stopped["current_id"], id);
+        assert_eq!(stopped["position_ms"], 4_321);
+        assert_eq!(stopped["queue"], initial["queue"]);
+        let stale = call(
+            &engine,
+            json!({"op":"skip_unavailable","id":failed[0],"failed_ids":[failed[0]]}),
+        );
+        assert_eq!(stale, stopped);
+    }
+}
+
+#[test]
+fn an_unavailable_temporary_track_continues_through_its_group_then_the_saved_queue() {
+    let dir = tempdir().unwrap();
+    let engine = Engine::open(dir.path()).unwrap();
+    let original = call(
+        &engine,
+        json!({"op":"replace_queue","tracks":[track(1),track(2)]}),
+    );
+    let group = call(
+        &engine,
+        json!({"op":"play_group","tracks":[track(3),track(4)]}),
+    );
+    let first = &group["current_id"];
+    let next = call(
+        &engine,
+        json!({"op":"skip_unavailable","id":first,"failed_ids":[first]}),
+    );
+    assert_eq!(next["current"]["track"]["cid"], 4);
+    let second = &next["current_id"];
+    let resumed = call(
+        &engine,
+        json!({"op":"skip_unavailable","id":second,"failed_ids":[first,second]}),
+    );
+    assert_eq!(resumed["current_id"], original["queue"][1]["id"]);
+    assert_eq!(resumed["queue"], original["queue"]);
+}
+
+#[test]
 fn play_next_precedes_random_shuffle_selection() {
     let dir = tempdir().unwrap();
     let engine = Engine::open(dir.path()).unwrap();

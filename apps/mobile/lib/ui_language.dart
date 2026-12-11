@@ -29,8 +29,10 @@ extension UiText on BuildContext {
   String trackCount(int count) =>
       tr('$count 首曲目', '$count ${count == 1 ? 'track' : 'tracks'}');
 
-  String serviceError(String message) =>
-      tr(message, _nativeServiceErrors[message] ?? message);
+  String serviceError(String message) => message
+      .split('\n')
+      .map((line) => tr(line, _nativeServiceErrors[line] ?? line))
+      .join('\n');
 }
 
 // Host-side fallback errors can arrive before the Rust service returns data.
@@ -45,6 +47,7 @@ const _nativeServiceErrors = {
   '没有可用的音轨': 'No audio track is available.',
   '无法播放该音频文件': 'Unable to play this audio file.',
   '音频流暂时无法播放，请重试': 'The audio stream is unavailable. Try again.',
+  '播放列表中没有后续可播放的曲目': 'There are no more playable tracks in the queue.',
   '无法启用系统音频会话': 'Unable to start the system audio session.',
   '暂时无法使用本机账号服务': 'The local account service is unavailable.',
   '请先退出当前哔哩哔哩登录': 'Sign out of your current Bilibili account first.',

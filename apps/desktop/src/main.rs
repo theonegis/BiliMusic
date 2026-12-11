@@ -176,6 +176,7 @@ struct Player {
     search_error: Option<String>,
     audio_cache: audio_cache::CacheLibrary,
     play_state: Playback,
+    unavailable_tracks: Vec<i64>,
     current_loaded: bool,
     recorded_play: bool,
     wants_play: bool,
@@ -278,6 +279,7 @@ impl Player {
             search_error: None,
             audio_cache: audio_cache::CacheLibrary::default(),
             play_state: Playback::Paused,
+            unavailable_tracks: Vec::new(),
             current_loaded: false,
             recorded_play: false,
             wants_play: false,
@@ -601,6 +603,7 @@ impl Player {
         cx: &mut Context<Self>,
     ) {
         let previous = self.snapshot.current_id;
+        self.unavailable_tracks.clear();
         self.flush(false);
         if self.command(command, cx) {
             if self.snapshot.current_id != previous || reload_current {
@@ -762,11 +765,14 @@ impl Player {
             return;
         }
         let position = (percent.clamp(0., 100.) / 100. * self.duration as f32) as i64;
-        if self.current_loaded || self.play_state == Playback::Loading {
+        if self.current_loaded {
             self.audio.seek(position);
         } else {
             self.position = position;
             self.flush(true);
+            if self.play_state == Playback::Loading {
+                self.audio.seek(position);
+            }
         }
         cx.notify();
     }
@@ -1169,6 +1175,7 @@ impl Player {
                     quality,
                 } => {
                     self.current_loaded = true;
+                    self.unavailable_tracks.clear();
                     self.position = position_ms;
                     self.position_observed = Instant::now();
                     if duration_ms > 0 {
@@ -1195,20 +1202,54 @@ impl Player {
                 audio::Event::Finished => {
                     self.position = 0;
                     self.flush(true);
-                    self.change_selection(
-                        json!({"op":"next","natural":true}),
-                        true,
-                        true,
-                        window,
-                        cx,
-                    );
+                    if self.wants_play {
+                        self.change_selection(
+                            json!({"op":"next","natural":true}),
+                            true,
+                            true,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        self.current_loaded = false;
+                        self.play_state = Playback::Paused;
+                        cx.notify();
+                    }
                     self.set_slider(window, cx);
                 }
                 audio::Event::Failed(error) => {
+                    self.flush(true);
+                    let mut reason = error.message;
+                    if self.wants_play
+                        && matches!(
+                            error.code.as_str(),
+                            "permission" | "not_found" | "no_audio" | "codec"
+                        )
+                        && let Some(id) = self.snapshot.current_id
+                    {
+                        self.unavailable_tracks.push(id);
+                        if self.command(
+                            json!({"op":"skip_unavailable","id":id,"failed_ids":self.unavailable_tracks}),
+                            cx,
+                        ) {
+                            if self.snapshot.current_id != Some(id) {
+                                eprintln!("BiliMusic: skipping unavailable audio ({})", error.code);
+                                self.apply_selection(true, window, cx);
+                                break;
+                            }
+                            let language = self.snapshot.ui_language;
+                            reason = format!(
+                                "{} {}",
+                                ui_text::message(language, &reason),
+                                tr(language, "后续没有可播放的曲目。", "No playable tracks remain in the queue.")
+                            );
+                        }
+                    }
+                    self.unavailable_tracks.clear();
                     self.current_loaded = false;
                     self.wants_play = false;
                     self.play_state = Playback::Failed;
-                    self.fail(error, true, cx);
+                    self.fail(reason, true, cx);
                 }
                 audio::Event::Notice(error) => {
                     self.set_slider(window, cx);

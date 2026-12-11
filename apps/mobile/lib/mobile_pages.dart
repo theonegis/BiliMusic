@@ -389,7 +389,11 @@ class HomePage extends StatelessWidget {
             const SizedBox(height: 12),
             _ErrorPanel(
               message,
-              retry: controller.loading.value ? null : controller.initialize,
+              retry: controller.loading.value
+                  ? null
+                  : controller.status.value == 'error'
+                  ? () => controller.command('play')
+                  : controller.initialize,
             ),
           ],
           const SizedBox(height: 21),

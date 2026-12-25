@@ -87,6 +87,10 @@ pub(crate) struct QueueEntry {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Playlist {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest_upload: Option<String>,
     pub id: i64,
     pub name: String,
     pub tracks: Vec<Track>,
@@ -218,6 +222,23 @@ pub(crate) enum Request {
         attempt_id: String,
     },
     AuthLogout,
+    RemoteFollowing {
+        page: u32,
+        revision: Option<u64>,
+    },
+    RemoteSaveCreator {
+        mid: u64,
+        name: String,
+        id: Option<i64>,
+        revision: Option<u64>,
+    },
+    #[serde(skip)]
+    MergeCreator {
+        mid: u64,
+        name: String,
+        id: Option<i64>,
+        tracks: Vec<Track>,
+    },
     RemoteFavoriteFolders,
     RemoteFavoriteItems {
         id: i64,

@@ -23,6 +23,24 @@ class _LibraryGateway implements MobileGateway {
   Future<Json> call(Json request) async {
     requests.add(request);
     return switch (request['op']) {
+      'remote_following' => {
+        'revision': 7,
+        'folders': [
+          {'id': 99, 'title': '测试作者', 'count': 0},
+        ],
+      },
+      'remote_save_creator' => {'id': 10},
+      'snapshot' when requests.any((r) => r['op'] == 'remote_save_creator') => {
+        'queue': [],
+        'playlists': [
+          {
+            'id': 10,
+            'name': '测试作者',
+            'creator_id': 99,
+            'tracks': [_track],
+          },
+        ],
+      },
       'remote_favorite_folders' => {
         'revision': 7,
         'folders': [
@@ -80,6 +98,26 @@ Future<void> _open(
 }
 
 void main() {
+  testWidgets('save and refresh a followed creator without downloading', (
+    tester,
+  ) async {
+    final gateway = _LibraryGateway();
+    await _open(tester, gateway, '我关注的 UP 主');
+    await tester.tap(find.text('保存为歌单'));
+    await tester.pumpAndSettle();
+    expect(find.text('测试曲目'), findsOneWidget);
+    await tester.tap(find.text('播放全部'));
+    await tester.pumpAndSettle();
+    final saves = gateway.requests
+        .where((r) => r['op'] == 'remote_save_creator')
+        .toList();
+    expect(saves.first['revision'], 7);
+    expect(saves.last['id'], 10);
+    expect(saves.last['mid'], 99);
+    expect(gateway.requests.any((r) => r['op'] == 'play_now'), isTrue);
+    expect(gateway.requests.any((r) => r['op'] == 'cache_audio'), isFalse);
+  });
+
   testWidgets('append a whole folder using the separate batch request', (
     tester,
   ) async {

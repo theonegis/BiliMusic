@@ -16,6 +16,19 @@ const MESSAGES: &[(&str, &str)] = &[
         "操作或请求参数无效",
         "Invalid action or request parameters.",
     ),
+    (
+        "歌单已变更，请重新打开",
+        "Playlist changed. Please reopen it.",
+    ),
+    ("UP 主信息无效", "Invalid creator information."),
+    (
+        "关注或投稿列表不完整，请稍后重试",
+        "Incomplete following or upload list. Please try again.",
+    ),
+    (
+        "该 UP 主暂无可播放的投稿",
+        "No playable uploads from this creator.",
+    ),
     ("曲目信息无效", "Invalid track information."),
     (
         "收藏夹或页码无效",

@@ -1,6 +1,7 @@
 mod activity;
 mod audio_cache;
 mod auth;
+mod creators;
 mod favorites;
 mod lan;
 mod lan_library;
@@ -185,6 +186,16 @@ impl Engine {
             Request::AuthPoll { attempt_id } => self.inner.provider.account_poll(&attempt_id),
             Request::AuthCancel { attempt_id } => self.inner.provider.auth.cancel(&attempt_id),
             Request::AuthLogout => self.inner.provider.account_logout(),
+            Request::RemoteFollowing { page, revision } => self
+                .remote_read(revision, |provider, session| {
+                    provider.following(session, page)
+                }),
+            Request::RemoteSaveCreator {
+                mid,
+                name,
+                id,
+                revision,
+            } => self.save_creator(mid, name, id, revision),
             Request::RemoteFavoriteFolders => self.remote_read(None, |provider, session| {
                 provider.remote_favorite_folders(session)
             }),

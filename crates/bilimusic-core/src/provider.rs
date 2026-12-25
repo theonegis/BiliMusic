@@ -271,6 +271,26 @@ impl Bilibili {
         self.auth.with_library_revision(session.revision, || Ok(()))
     }
 
+    pub(crate) fn creator_page(
+        &self,
+        session: &LibrarySession,
+        mid: u64,
+        page: u32,
+    ) -> Result<Value, CoreError> {
+        let key = self.signing_key()?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| CoreError::Source("请检查系统日期和时间"))?
+            .as_secs();
+        let query = format!("mid={mid}&order=pubdate&pn={page}&ps=30&tid=0&wts={now}");
+        let signature = Md5::digest(format!("{query}{key}"));
+        self.library_json(
+            session,
+            &format!("/x/space/wbi/arc/search?{query}&w_rid={signature:x}"),
+            &[],
+        )
+    }
+
     pub(crate) fn library_json(
         &self,
         session: &LibrarySession,

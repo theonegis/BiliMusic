@@ -100,6 +100,7 @@ enum Reply {
     MediaControl(MediaControlEvent),
     Auth(login::Reply),
     Lan(u64, Result<lan_sync::LanStatus, ServiceError>),
+    CreatorUpdated(i64, Result<Value, ServiceError>),
     Remote(u64, Result<remote_library::ResultData, ServiceError>),
     Lookup(u64, Lookup, Result<LookupResult, ServiceError>),
     AppendSearchResult(Result<Detail, ServiceError>),
@@ -138,6 +139,7 @@ struct Player {
     engine: Engine,
     login: login::Login,
     lan: lan_sync::LanSync,
+    refreshing_creators: std::collections::HashSet<i64>,
     remote: remote_library::RemoteLibrary,
     mini: mini::Mini,
     main_focus: FocusHandle,
@@ -242,6 +244,7 @@ impl Player {
             engine,
             login: login::Login::default(),
             lan: lan_sync::LanSync::default(),
+            refreshing_creators: Default::default(),
             remote: remote_library::RemoteLibrary::default(),
             mini: mini::Mini::default(),
             main_focus: cx.focus_handle(),
@@ -1131,6 +1134,15 @@ impl Player {
             match reply {
                 Reply::MediaControl(event) => self.apply_media_control(event, window, cx),
                 Reply::Lan(generation, result) => self.receive_lan(generation, result, cx),
+                Reply::CreatorUpdated(id, result) => {
+                    self.refreshing_creators.remove(&id);
+                    match result {
+                        Ok(_) => {
+                            self.command(json!({"op":"snapshot"}), cx);
+                        }
+                        Err(error) => self.fail(error.message, false, cx),
+                    }
+                }
                 Reply::Remote(generation, result) => {
                     self.receive_remote(generation, result, window, cx);
                 }

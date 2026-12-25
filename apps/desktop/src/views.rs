@@ -1629,6 +1629,16 @@ impl Player {
                         )
                     }),
             )
+            .when(source == Source::Following, |view| {
+                view.child(muted(
+                    tr(
+                        language,
+                        "播放歌单时自动检查新投稿，不自动缓存音频。",
+                        "Checks for new uploads on playback. Audio is not downloaded.",
+                    ),
+                    color,
+                ))
+            })
             .when_some(state.error.as_ref(), |view, error| {
                 view.child(
                     row()
@@ -1720,6 +1730,21 @@ impl Player {
                     .enumerate()
                     .map(|(index, folder)| {
                         let open = folder.clone();
+                        let following = source == Source::Following;
+                        let action = if following {
+                            if self
+                                .snapshot
+                                .playlists
+                                .iter()
+                                .any(|l| l.creator_id == Some(folder.id as u64))
+                            {
+                                tr(language, "更新歌单", "Update playlist")
+                            } else {
+                                tr(language, "保存为歌单", "Save as playlist")
+                            }
+                        } else {
+                            tr(language, "打开", "Open")
+                        };
                         row()
                             .min_w_0()
                             .gap(px(9.))
@@ -1735,15 +1760,23 @@ impl Player {
                                     .min_w_0()
                                     .child(div().truncate().child(folder.title.clone()))
                                     .child(muted(
-                                        tr_format!(language, "{} 项", "{} items", folder.count),
+                                        if following {
+                                            format!("UID {}", folder.id)
+                                        } else {
+                                            tr_format!(language, "{} 项", "{} items", folder.count)
+                                        },
                                         color,
                                     )),
                             )
                             .child(
-                                label(("remote-folder", index), tr(language, "打开", "Open"))
+                                label(("remote-folder", index), action)
                                     .disabled(state.busy)
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_remote_folder(open.clone(), cx)
+                                        if following {
+                                            this.save_creator(&open, cx)
+                                        } else {
+                                            this.open_remote_folder(open.clone(), cx)
+                                        }
                                     })),
                             )
                     }),
@@ -1817,6 +1850,7 @@ impl Player {
             })
         };
         let play_all = tracks.to_vec();
+        let creator_list = playlist.filter(|l| l.creator_id.is_some()).map(|l| l.id);
         column()
             .gap(SECTION_GAP)
             .when(!show_history, |library| {
@@ -2002,6 +2036,9 @@ impl Player {
                                             .disabled(tracks.is_empty())
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.play_tracks(play_all.clone(), window, cx);
+                                                if let Some(id) = creator_list {
+                                                    this.refresh_creator(id);
+                                                }
                                             })),
                                     ),
                             ),
@@ -2463,6 +2500,7 @@ impl Player {
                                 })
                         {
                             this.play_tracks(tracks, window, cx);
+                            this.refresh_creator(id);
                         } else {
                             this.play_track(&play_track, window, cx);
                         }

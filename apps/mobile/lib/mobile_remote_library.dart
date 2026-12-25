@@ -1,6 +1,7 @@
 part of 'mobile_pages.dart';
 
 enum RemoteLibrarySource {
+  following('我关注的 UP 主', 'Following', Icons.people_outline_rounded),
   favorites('B 站收藏夹', 'Bilibili favorites', Icons.folder_special_outlined),
   watchLater('稍后再看', 'Watch later', Icons.watch_later_outlined),
   history('B 站观看历史', 'Bilibili watch history', Icons.history_rounded);
@@ -98,6 +99,11 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
   Future<void> _load({bool append = false}) => _run((generation) async {
     final page = append ? _page + 1 : 1;
     final request = switch (widget.source) {
+      RemoteLibrarySource.following => {
+        'op': 'remote_following',
+        'page': page,
+        if (append) 'revision': _revision,
+      },
       RemoteLibrarySource.favorites =>
         _folder == null
             ? {'op': 'remote_favorite_folders'}
@@ -121,7 +127,7 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
     final items = records(data['items'], Track.fromJson);
     setState(() {
       _revision = data['revision'] as int;
-      _folders = folders;
+      _folders = append ? [..._folders, ...folders] : folders;
       _items = append ? [..._items, ...items] : items;
       _page = page;
       _cursor = data['next_cursor'] is Map ? object(data['next_cursor']) : null;
@@ -129,6 +135,17 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
       _truncated = data['truncated'] == true;
       _loaded = true;
     });
+  });
+
+  Future<void> _saveCreator(_RemoteFolder folder) => _run((generation) async {
+    final id = await widget.controller.saveCreator(
+      folder.id,
+      folder.title,
+      revision: _revision,
+    );
+    if (mounted && _active(generation)) {
+      unawaited(showPlaylist(context, widget.controller, id));
+    }
   });
 
   void _openFolder(_RemoteFolder? folder) {
@@ -229,6 +246,21 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
                     if (index == 0) return _actions();
                     if (index <= _folders.length) {
                       final folder = _folders[index - 1];
+                      if (widget.source == RemoteLibrarySource.following) {
+                        final saved = widget.controller.snapshot.value.playlists
+                            .any((l) => l.creatorId == folder.id);
+                        return _row(
+                          cover: folder.cover,
+                          title: folder.title,
+                          subtitle: saved
+                              ? context.tr('更新歌单', 'Update playlist')
+                              : context.tr('保存为歌单', 'Save as playlist'),
+                          icon: saved
+                              ? Icons.refresh_rounded
+                              : Icons.playlist_add_rounded,
+                          onTap: _busy ? null : () => _saveCreator(folder),
+                        );
+                      }
                       return _row(
                         cover: folder.cover,
                         title: folder.title,
@@ -272,6 +304,16 @@ class _RemoteLibraryPageState extends State<RemoteLibraryPage> {
   Widget _actions() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      if (widget.source == RemoteLibrarySource.following)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(
+            context.tr(
+              '播放歌单时自动检查新投稿，不自动缓存音频。',
+              'Checks for new uploads on playback. Audio is not downloaded.',
+            ),
+          ),
+        ),
       if (_folder != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),

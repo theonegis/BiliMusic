@@ -3,16 +3,23 @@ use serde::Deserialize;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Source {
+    Following,
     Favorites,
     WatchLater,
     History,
 }
 
 impl Source {
-    pub(crate) const ALL: [Self; 3] = [Self::Favorites, Self::WatchLater, Self::History];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Favorites,
+        Self::Following,
+        Self::WatchLater,
+        Self::History,
+    ];
 
     pub(crate) fn title(self, language: UiLanguage) -> &'static str {
         match self {
+            Self::Following => tr(language, "我关注的 UP 主", "Following"),
             Self::Favorites => tr(language, "B 站收藏夹", "Bilibili Favorites"),
             Self::WatchLater => tr(language, "稍后再看", "Watch Later"),
             Self::History => tr(language, "B 站观看历史", "Bilibili Watch History"),
@@ -67,6 +74,7 @@ pub(crate) struct WholeFolder {
 }
 
 pub(crate) enum ResultData {
+    CreatorSaved(Value),
     Listing(Listing, bool),
     Play(Resolved, u64),
     Append(WholeFolder, u64),
@@ -129,6 +137,9 @@ impl Player {
         let page = if append { state.page + 1 } else { 1 };
         let request = match state.source {
             None => return,
+            Some(Source::Following) => {
+                json!({"op":"remote_following","page":page,"revision":append.then_some(state.listing.revision)})
+            }
             Some(Source::Favorites) => match &state.folder {
                 None => json!({"op":"remote_favorite_folders"}),
                 Some(folder) => json!({
@@ -150,6 +161,29 @@ impl Player {
         };
         self.run_remote(cx, move |engine| {
             call(engine, request).map(|listing| ResultData::Listing(listing, append))
+        });
+    }
+
+    pub(crate) fn save_creator(&mut self, folder: &Folder, cx: &mut Context<Self>) {
+        let request = json!({"op":"remote_save_creator","mid":folder.id,"name":folder.title,"revision":self.remote.listing.revision});
+        self.run_remote(cx, move |engine| {
+            call(engine, request).map(ResultData::CreatorSaved)
+        });
+    }
+
+    pub(crate) fn refresh_creator(&mut self, id: i64) {
+        let Some(list) = self.snapshot.playlists.iter().find(|list| list.id == id) else {
+            return;
+        };
+        let Some(mid) = list.creator_id else { return };
+        if !self.refreshing_creators.insert(id) {
+            return;
+        }
+        let request = json!({"op":"remote_save_creator","mid":mid,"name":list.name,"id":id});
+        let engine = self.engine.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Reply::CreatorUpdated(id, call(&engine, request)));
         });
     }
 
@@ -206,13 +240,23 @@ impl Player {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(&result, Ok(ResultData::CreatorSaved(_))) {
+            self.command(json!({"op":"snapshot"}), cx);
+        }
         if self.remote.generation != generation || self.page != Page::Library {
             return;
         }
         self.remote.busy = false;
         match result {
+            Ok(ResultData::CreatorSaved(data)) => {
+                self.selected_list = data["id"].as_i64();
+                self.choose_remote_source(None, cx);
+            }
             Ok(ResultData::Listing(mut listing, append)) => {
                 if append {
+                    let mut folders = std::mem::take(&mut self.remote.listing.folders);
+                    folders.append(&mut listing.folders);
+                    listing.folders = folders;
                     let mut items = std::mem::take(&mut self.remote.listing.items);
                     items.append(&mut listing.items);
                     listing.items = items;

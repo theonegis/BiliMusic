@@ -427,6 +427,12 @@ Future<void> showPlaylist(
                     ],
                   ),
           ),
+          if (list.creatorId != null && list.tracks.isNotEmpty)
+            TextButton.icon(
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: Text(context.tr('播放全部', 'Play all')),
+              onPressed: () => controller.playPlaylist(list, 0),
+            ),
           if (list.tracks.isEmpty)
             Padding(
               padding: EdgeInsets.all(20),
@@ -456,8 +462,7 @@ Future<void> showPlaylist(
                   return TrackRow(
                     track,
                     key: ValueKey((track.bvid, track.cid)),
-                    onTap: () =>
-                        controller.playGroup(list.tracks.sublist(index)),
+                    onTap: () => controller.playPlaylist(list, index),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [

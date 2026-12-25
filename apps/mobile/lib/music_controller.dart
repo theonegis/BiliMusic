@@ -65,10 +65,12 @@ class CachedSong {
 class Playlist {
   Playlist(Json json)
     : id = json['id'] as int,
+      creatorId = json['creator_id'] as int?,
       name = json['name'] as String,
       tracks = records(json['tracks'], Track.fromJson);
 
   final int id;
+  final int? creatorId;
   final String name;
   final List<Track> tracks;
 }
@@ -406,6 +408,41 @@ class MusicController {
       _gateway.call({'op': op, 'attempt_id': ?attemptId});
 
   Future<Json> remoteLibrary(Json request) => _gateway.call(request);
+
+  final _refreshingCreators = <int>{};
+
+  Future<int> saveCreator(
+    int mid,
+    String name, {
+    int? revision,
+    int? id,
+  }) async {
+    final result = await remoteLibrary({
+      'op': 'remote_save_creator',
+      'mid': mid,
+      'name': name,
+      'id': ?id,
+      'revision': ?revision,
+    });
+    if (!_disposed) {
+      final state = await _gateway.call({'op': 'snapshot'});
+      if (!_disposed) _applyResponse(state);
+    }
+    return result['id'] as int;
+  }
+
+  Future<void> playPlaylist(Playlist list, int index) async {
+    if (!await playGroup(list.tracks.sublist(index)) || _disposed) return;
+    final mid = list.creatorId;
+    if (mid == null || !_refreshingCreators.add(mid)) return;
+    try {
+      await saveCreator(mid, list.name, id: list.id);
+    } catch (failure) {
+      if (!_disposed) error.value = failure.toString();
+    } finally {
+      _refreshingCreators.remove(mid);
+    }
+  }
 
   Future<void> updateRemoteQueue(Json request) async {
     final result = await _gateway.call(request);

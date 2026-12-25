@@ -282,7 +282,7 @@ internal class BiliMusicPlayer private constructor(private val context: Context)
                     }
                 }
             }
-            "search", "detail", "lyrics", "remote_favorite_folders", "remote_favorite_items",
+            "search", "detail", "lyrics", "remote_following", "remote_save_creator", "remote_favorite_folders", "remote_favorite_items",
             "remote_favorite_tracks", "remote_watch_later", "remote_history", "remote_resolve" -> network.execute {
                 val result = callCore(request)
                 main.post { callback?.invoke(result) }

@@ -52,6 +52,8 @@ impl Default for Session {
             mode: Mode::Order,
             history: Vec::new(),
             playlists: vec![Playlist {
+                creator_id: None,
+                newest_upload: None,
                 id: FAVORITES_ID,
                 name: "喜欢".into(),
                 tracks: Vec::new(),
@@ -124,6 +126,12 @@ impl Shuffle {
 }
 
 impl Session {
+    pub(crate) fn creator(&self, mid: u64) -> Option<&Playlist> {
+        self.playlists
+            .iter()
+            .find(|list| list.creator_id == Some(mid))
+    }
+
     pub(crate) fn ui_language(&self) -> UiLanguage {
         self.ui_language
     }
@@ -264,10 +272,47 @@ impl Session {
                     })
                     .transpose()?;
             }
+            Request::MergeCreator {
+                mid,
+                name,
+                id,
+                mut tracks,
+            } => {
+                for track in &tracks {
+                    track.validate()?;
+                }
+                let existing = self.creator(mid).map(|list| list.id);
+                if id.is_some() && existing != id {
+                    return Err(CoreError::Invalid("歌单已变更，请重新打开"));
+                }
+                let list_id = if let Some(id) = existing {
+                    id
+                } else {
+                    let name = playlist_name(&name)?;
+                    let id = self.allocate_id();
+                    self.playlists.push(Playlist {
+                        id,
+                        name,
+                        creator_id: Some(mid),
+                        newest_upload: None,
+                        tracks: vec![],
+                    });
+                    id
+                };
+                let list = self.playlist(list_id)?;
+                let mut known: HashSet<_> = list.tracks.iter().map(|t| t.bvid.clone()).collect();
+                if let Some(first) = tracks.first() {
+                    list.newest_upload = Some(first.bvid.clone());
+                }
+                tracks.retain(|t| known.insert(t.bvid.clone()));
+                list.tracks.splice(0..0, tracks);
+            }
             Request::CreatePlaylist { name } => {
                 let name = playlist_name(&name)?;
                 let id = self.allocate_id();
                 self.playlists.push(Playlist {
+                    creator_id: None,
+                    newest_upload: None,
                     id,
                     name,
                     tracks: Vec::new(),
@@ -409,6 +454,8 @@ impl Session {
         let mut favorites = favorite_index
             .map(|index| playlists.remove(index))
             .unwrap_or_else(|| Playlist {
+                creator_id: None,
+                newest_upload: None,
                 id: FAVORITES_ID,
                 name: "喜欢".into(),
                 tracks: Vec::new(),
@@ -426,6 +473,8 @@ impl Session {
                 .remove(&key)
                 .map(|(_, list)| list)
                 .unwrap_or_else(|| Playlist {
+                    creator_id: None,
+                    newest_upload: None,
                     id: self.allocate_id(),
                     name: synced.name,
                     tracks: Vec::new(),

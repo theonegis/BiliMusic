@@ -14,6 +14,7 @@ pub(crate) struct QueueEntry {
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Playlist {
+    pub creator_id: Option<u64>,
     pub id: i64,
     pub name: String,
     pub tracks: Vec<Track>,

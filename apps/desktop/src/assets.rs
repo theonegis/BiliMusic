@@ -7,6 +7,29 @@ use std::{
     time::Duration,
 };
 
+// Window control glyphs copied from the GTK (Colloid) icon theme so the Linux
+// headerbar buttons match the native look. gpui paints SVGs as a single-color
+// mask tinted by `text_color`, so only the shape matters; the tint follows the
+// app theme just as GTK tints its symbolic icons.
+const WINDOW_CONTROL_ICONS: &[(&str, &[u8])] = &[
+    (
+        "icons/window-controls/window-minimize.svg",
+        include_bytes!("../assets/icons/window-controls/window-minimize.svg") as &[u8],
+    ),
+    (
+        "icons/window-controls/window-maximize.svg",
+        include_bytes!("../assets/icons/window-controls/window-maximize.svg") as &[u8],
+    ),
+    (
+        "icons/window-controls/window-restore.svg",
+        include_bytes!("../assets/icons/window-controls/window-restore.svg") as &[u8],
+    ),
+    (
+        "icons/window-controls/window-close.svg",
+        include_bytes!("../assets/icons/window-controls/window-close.svg") as &[u8],
+    ),
+];
+
 pub(crate) struct Assets;
 
 pub(crate) fn brand_mark(dark: bool) -> Arc<RenderImage> {
@@ -81,6 +104,9 @@ impl AssetSource for Assets {
         }
         if let Some(cover) = path.strip_prefix("bili-cover/") {
             return Ok(remote_cover(cover).map(Cow::Owned));
+        }
+        if let Some((_, bytes)) = WINDOW_CONTROL_ICONS.iter().find(|(name, _)| *name == path) {
+            return Ok(Some(Cow::Borrowed(*bytes)));
         }
         let markup = match path {
             "support/wechat.jpg" => {
@@ -165,6 +191,13 @@ impl AssetSource for Assets {
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        gpui_component_assets::Assets.list(path)
+        let mut items = gpui_component_assets::Assets.list(path)?;
+        if matches!(
+            path.trim_end_matches('/'),
+            "" | "." | "icons" | "icons/window-controls"
+        ) {
+            items.extend(WINDOW_CONTROL_ICONS.iter().map(|(path, _)| (*path).into()));
+        }
+        Ok(items)
     }
 }

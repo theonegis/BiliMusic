@@ -45,6 +45,16 @@ impl Control {
         }
     }
 
+    /// GTK (Colloid) symbolic glyphs used by the Linux headerbar buttons.
+    fn gtk_icon(self, expanded: bool) -> &'static str {
+        match self {
+            Self::Close => "icons/window-controls/window-close.svg",
+            Self::Minimize => "icons/window-controls/window-minimize.svg",
+            Self::Zoom if expanded => "icons/window-controls/window-restore.svg",
+            Self::Zoom => "icons/window-controls/window-maximize.svg",
+        }
+    }
+
     fn label(self, language: UiLanguage, expanded: bool) -> &'static str {
         match self {
             Self::Close => tr(language, "关闭窗口", "Close Window"),
@@ -140,7 +150,7 @@ pub(super) fn title_bar(
         .items_center()
         .h_full()
         .flex_shrink_0()
-        .when(!windows, |group| group.pr(px(6.)).gap(px(4.)))
+        .when(!windows, |group| group.pr(px(6.)).gap(px(6.)))
         .children(
             [Control::Minimize, Control::Zoom, Control::Close]
                 .into_iter()
@@ -174,9 +184,9 @@ fn caption_button(
         .items_center()
         .justify_center()
         .tooltip(move |window, cx| Tooltip::new(label).build(window, cx));
-    let icon = Icon::new(action.icon(expanded)).with_size(px(13.));
-
     let button = if windows {
+        // Windows keeps native hit targets; GPUI's WndProc performs the action,
+        // preserving Snap Layouts and native hover feedback.
         let close_hover = matches!(action, Control::Close);
         let hover = cx.theme().secondary;
         button
@@ -192,28 +202,52 @@ fn caption_button(
                     style.bg(hover)
                 }
             })
-            .child(icon)
+            .child(Icon::new(action.icon(expanded)).with_size(px(13.)))
     } else {
-        let hover = cx.theme().secondary;
+        // Linux/GTK Adwaita-style headerbar buttons: 28px circles with a subtle
+        // persistent fill, Colloid symbolic glyphs, and a red close hover.
+        // GPUI paints SVG as a monochrome mask tinted by `text_color`, so the
+        // glyph inherits the app theme just like GTK's symbolic icons.
+        let close_hover = matches!(action, Control::Close);
+        let idle_bg = cx.theme().secondary.opacity(0.5);
+        let hover_bg = cx.theme().secondary;
+        let close_bg = rgb(0xe81123);
+        let icon_color = cx.theme().foreground;
         button
-            .size(px(27.))
+            .size(px(28.))
             .rounded_full()
-            .bg(hover.opacity(0.5))
-            .hover(move |style| style.bg(hover))
-            .child(icon)
+            .bg(idle_bg)
+            .hover(move |style| {
+                if close_hover {
+                    style.bg(close_bg)
+                } else {
+                    style.bg(hover_bg)
+                }
+            })
+            .child(
+                gpui::svg()
+                    .path(action.gtk_icon(expanded))
+                    .flex_shrink_0()
+                    .size(px(14.))
+                    .text_color(icon_color),
+            )
     };
 
-    button.when(!native_buttons, |button| {
-        button.on_click(cx.listener(move |player, _, window, _| match action {
-            Control::Close => {
-                player.flush(true);
-                window.remove_window();
-            }
-            Control::Minimize => window.minimize_window(),
-            Control::Zoom if window.is_fullscreen() => window.toggle_fullscreen(),
-            Control::Zoom => window.zoom_window(),
-        }))
-    })
+    button
+        .when(!windows, |button| {
+            button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        })
+        .when(!native_buttons, |button| {
+            button.on_click(cx.listener(move |player, _, window, _| match action {
+                Control::Close => {
+                    player.flush(true);
+                    window.remove_window();
+                }
+                Control::Minimize => window.minimize_window(),
+                Control::Zoom if window.is_fullscreen() => window.toggle_fullscreen(),
+                Control::Zoom => window.zoom_window(),
+            }))
+        })
 }
 
 #[cfg(target_os = "macos")]

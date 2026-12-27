@@ -121,7 +121,8 @@ impl Drop for MediaSession {
 #[cfg(target_os = "windows")]
 fn native_window(window: &Window) -> Option<*mut std::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
         return None;
     };
     Some(handle.hwnd.get() as *mut std::ffi::c_void)

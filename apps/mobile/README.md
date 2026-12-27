@@ -38,7 +38,7 @@ flutter run -d <iOS-simulator-ID>
 脚本自动选择唯一在线的 iOS 真机，构建 Release，分别检查安装与启动结果。它临时移除两个目标的 App Groups 权限，保留扩展和项目设置。此次安装的小组件无法同步播放状态。续签时请沿用原团队和 Bundle Identifier，保留手机上的应用数据。首次配置按下方步骤 1–3 操作，使用当前源码即可。需要完整小组件功能时请继续完成步骤 4–5。
 
 1. 在 Mac 上安装 Xcode、Flutter 和 Rust。用 Xcode 打开「Settings → Accounts」，登录自己的 Apple 账号。保留小组件时，使用可注册 App Groups 的团队。 [Apple 真机运行说明](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
-2. 下载 [BiliMusic v0.3.1 源码](https://github.com/theonegis/BiliMusic/archive/refs/tags/v0.3.1.zip)，解压后进入项目根目录，生成 iOS 构建配置并打开工作区。
+2. 下载 [BiliMusic v0.4.0 源码](https://github.com/theonegis/BiliMusic/archive/refs/tags/v0.4.0.zip)，解压后进入项目根目录，生成 iOS 构建配置并打开工作区。
 
    ```sh
    cd apps/mobile

@@ -69,7 +69,7 @@ Linux 可安装到当前用户的 `~/.local`。
 apps/desktop/packaging/linux/install.sh target/release/bilimusic-desktop
 ```
 
-Android 和 iOS 的 SDK、签名与小组件配置见 [移动端开发说明](apps/mobile/README.md)。
+在 Mac 上执行 `./apps/mobile/scripts/package-mobile.sh` 可同时生成 Android APK 和未签名 iOS IPA。[打包说明](apps/mobile/README.md#一键打包移动端)。Android 和 iOS 的 SDK、签名与小组件配置见 [移动端开发说明](apps/mobile/README.md)。
 
 ## 许可证
 

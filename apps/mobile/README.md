@@ -27,6 +27,21 @@ flutter run -d <iOS-simulator-ID>
 
 真实设备运行时，在 Xcode 的 Signing & Capabilities 中设置开发团队和可用的 Bundle Identifier。开发机本地签名设置按平台保留。Rust 静态库由 Xcode 构建阶段生成。
 
+### 一键打包移动端
+
+完成开发环境配置后，在仓库根目录运行以下命令。默认在 Mac 上同时构建两个平台，无需连接手机。
+
+```sh
+./apps/mobile/scripts/package-mobile.sh
+```
+
+只构建一个平台时，在命令后追加 `android` 或 `ios`。版本号和构建号取自 `apps/mobile/pubspec.yaml`。输出目录为 `apps/mobile/build/packages/<版本号>/`，重复构建同一版本会替换对应平台的安装包。
+
+- Android 生成 ARM64 和 x86_64 通用 Release APK。默认使用本机 `~/.android/debug.keystore` 签名。请保留原证书以便覆盖安装。可通过 `ANDROID_HOME` 和 `ANDROID_BUILD_TOOLS` 指定 SDK 目录和构建工具版本，默认版本为 36.0.0。
+- 自有发布证书可通过环境变量 `BILIMUSIC_KEYSTORE` 和 `BILIMUSIC_PASSWORD_FILE` 指定密钥库与密码文件的绝对路径，密钥别名为 `bilimusic-release`。请将这两个文件保存在仓库之外。
+- iOS 生成未签名的 Release IPA，含小组件扩展。安装前需自行签名。如需直接部署到已配对的 iPhone，使用下方部署脚本。
+- 本次产物的校验文件为 `SHA256SUMS-all.txt`、`SHA256SUMS-android.txt` 或 `SHA256SUMS-ios.txt`，在输出目录执行 `shasum -a 256 -c SHA256SUMS-all.txt` 可复核双平台构建。
+
 ### iOS 真机自行签名安装
 
 已配置个人团队和 Rust iOS 目标后，解锁已配对的 iPhone，在最新源码根目录运行以下命令即可重新签名并覆盖安装。连接多台设备时，在命令末尾加上 `flutter devices` 显示的设备 ID。

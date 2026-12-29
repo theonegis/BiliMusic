@@ -159,7 +159,7 @@ pub(super) fn attach_window(player: &Entity<Player>, window: &mut Window, cx: &m
 fn compact_options(saved: Option<Placement>, cx: &App) -> WindowOptions {
     WindowOptions {
         titlebar: None,
-        window_background: gpui::WindowBackgroundAppearance::Opaque,
+        window_background: chrome::WINDOW_BACKGROUND,
         window_bounds: Some(saved.map_or_else(
             || WindowBounds::centered(SIZE, cx),
             |placement| placement.bounds,

@@ -2,7 +2,26 @@ use super::*;
 use gpui::{Background, IntoElement, MouseButton, WindowControlArea, div, rgb};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, tooltip::Tooltip};
 
-const MAC_CAPTION_HEIGHT: f32 = 36.;
+const TITLE_BAR_HEIGHT: f32 = 36.;
+
+pub(super) const WINDOW_BACKGROUND: gpui::WindowBackgroundAppearance = if cfg!(target_os = "linux")
+{
+    gpui::WindowBackgroundAppearance::Transparent
+} else {
+    gpui::WindowBackgroundAppearance::Opaque
+};
+
+pub(super) fn window_radius(window: &Window) -> gpui::Pixels {
+    if cfg!(target_os = "linux")
+        && !window.is_maximized()
+        && !window.is_fullscreen()
+        && matches!(window.window_decorations(), gpui::Decorations::Client { tiling } if !tiling.is_tiled())
+    {
+        px(12.)
+    } else {
+        px(0.)
+    }
+}
 
 struct CaptionPress(bool);
 
@@ -134,7 +153,8 @@ pub(super) fn title_bar(
     let bar = div()
         .flex()
         .w_full()
-        .h(px(if windows { 34. } else { MAC_CAPTION_HEIGHT }))
+        .h(px(TITLE_BAR_HEIGHT))
+        .rounded_t(window_radius(window))
         .flex_shrink_0()
         .when(windows && !window.is_maximized(), |bar| bar.py(px(3.)))
         .items_center()
@@ -364,7 +384,7 @@ mod macos {
                 let target = NSPoint::new(
                     bounds.origin.x + 12. + 23. * index as f64,
                     bounds.origin.y + bounds.size.height
-                        - (f64::from(MAC_CAPTION_HEIGHT) + frame.size.height) * 0.5,
+                        - (f64::from(TITLE_BAR_HEIGHT) + frame.size.height) * 0.5,
                 );
                 let origin: NSPoint = msg_send![parent, convertPoint:target fromView:content];
                 let _: () = msg_send![button, setFrameOrigin:origin];

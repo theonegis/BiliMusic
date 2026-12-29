@@ -1420,7 +1420,7 @@ fn normal_options(bounds: WindowBounds) -> WindowOptions {
             appears_transparent: true,
             traffic_light_position: None,
         }),
-        window_background: gpui::WindowBackgroundAppearance::Opaque,
+        window_background: chrome::WINDOW_BACKGROUND,
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(700.), px(530.))),
         #[cfg(target_os = "linux")]

@@ -116,7 +116,13 @@ impl Palette {
 pub(crate) fn apply_component_theme(dark: bool, accent: ThemeAccent, cx: &mut App) {
     let color = Palette::new(dark, accent);
     let theme = Theme::global_mut(cx);
-    theme.background = color.paper;
+    // GPUI's square root and border sit behind both rounded Linux windows.
+    if cfg!(target_os = "linux") {
+        theme.background = gpui::transparent_black();
+        theme.window_border = gpui::transparent_black();
+    } else {
+        theme.background = color.paper;
+    }
     theme.foreground = color.ink;
     theme.muted_foreground = color.muted;
     theme.border = color.edge;
@@ -367,6 +373,7 @@ impl Player {
         let wide = viewport.width >= px(1000.);
         let short = viewport.height < px(670.);
         let gutter = px(if wide { 28. } else { 20. });
+        let radius = chrome::window_radius(window);
         let uses_system_caption = cfg!(target_os = "linux")
             && matches!(window.window_decorations(), gpui::Decorations::Server);
         let queue_visible = !self.lyrics_open
@@ -415,6 +422,7 @@ impl Player {
         }
         column()
             .id("main-window")
+            .rounded(radius)
             .key_context("MainWindow")
             .track_focus(&self.main_focus)
             .size_full()
@@ -594,7 +602,10 @@ impl Player {
                         ),
                 )
             })
-            .child(self.dock(color, wide, gutter, queue_visible, cx))
+            .child(
+                self.dock(color, wide, gutter, queue_visible, cx)
+                    .rounded_b(radius),
+            )
     }
 
     fn full_lyrics(
@@ -3239,8 +3250,10 @@ impl Player {
                             })),
                     ),
             );
+        let radius = chrome::window_radius(window);
         column()
             .id("mini-player")
+            .rounded(radius)
             .key_context("MiniPlayer")
             .when_some(self.mini.focus.as_ref(), |view, focus| {
                 view.track_focus(focus)
@@ -3277,6 +3290,7 @@ impl Player {
                     .size_full()
                     .p(px(8.))
                     .gap(px(4.))
+                    .rounded(radius)
                     .bg(color.chrome())
                     .child(header)
                     .child(self.mini_lyrics(color, cx))

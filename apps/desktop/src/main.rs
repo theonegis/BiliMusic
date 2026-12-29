@@ -17,9 +17,11 @@ mod media_session;
 mod mini;
 mod model;
 mod remote_library;
+mod tray;
 mod ui_text;
 mod video;
 mod views;
+mod window_settings;
 
 use bilimusic_core::{Engine, ThemeAccent, UiLanguage, lyrics};
 use font_picker::{FontPicker, InstalledFonts, SYSTEM_FONT};
@@ -97,6 +99,7 @@ enum Startup {
 }
 
 enum Reply {
+    CloseWindow,
     MediaControl(MediaControlEvent),
     Auth(login::Reply),
     Lan(u64, Result<lan_sync::LanStatus, ServiceError>),
@@ -142,6 +145,9 @@ struct Player {
     refreshing_creators: std::collections::HashSet<i64>,
     remote: remote_library::RemoteLibrary,
     mini: mini::Mini,
+    window_settings: window_settings::WindowSettings,
+    tray: Option<tray::Tray>,
+    hidden_in_tray: bool,
     main_focus: FocusHandle,
     lyrics: LyricStatus,
     lyrics_open: bool,
@@ -247,6 +253,9 @@ impl Player {
             refreshing_creators: Default::default(),
             remote: remote_library::RemoteLibrary::default(),
             mini: mini::Mini::default(),
+            window_settings: window_settings::WindowSettings::load(data),
+            tray: None,
+            hidden_in_tray: false,
             main_focus: cx.focus_handle(),
             lyrics: LyricStatus::default(),
             lyrics_open: false,
@@ -764,7 +773,7 @@ impl Player {
                     .update(cx, |slider, cx| slider.set_value(level * 100., window, cx));
                 self.set_volume(level, cx);
             }
-            MediaControlEvent::Raise => window.activate_window(),
+            MediaControlEvent::Raise => self.show_window(window, cx),
             MediaControlEvent::Quit => cx.quit(),
             _ => {}
         }
@@ -1080,6 +1089,9 @@ impl Player {
             return;
         }
         sync_locale(language, cx);
+        if let Some(tray) = &mut self.tray {
+            tray.set_english(language == UiLanguage::En);
+        }
         self.search_input.update(cx, |input, cx| {
             input.set_placeholder(ui_text::search_placeholder(language), window, cx);
         });
@@ -1108,6 +1120,18 @@ impl Player {
     }
 
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(action) = self.tray.as_mut().and_then(|tray| tray.poll()) {
+            match action {
+                tray::Action::Show => self.show_window(window, cx),
+                tray::Action::Unavailable if self.hidden_in_tray => self.show_window(window, cx),
+                tray::Action::Unavailable => {}
+                tray::Action::Quit => {
+                    self.flush(true);
+                    cx.quit();
+                    return;
+                }
+            }
+        }
         if self
             .volume_hint_until
             .is_some_and(|until| Instant::now() >= until)
@@ -1132,6 +1156,7 @@ impl Player {
         self.poll_lan(cx);
         for reply in self.rx.try_iter().collect::<Vec<_>>() {
             match reply {
+                Reply::CloseWindow => self.close_window(window, cx),
                 Reply::MediaControl(event) => self.apply_media_control(event, window, cx),
                 Reply::Lan(generation, result) => self.receive_lan(generation, result, cx),
                 Reply::CreatorUpdated(id, result) => {
@@ -1440,6 +1465,13 @@ fn open_window(
     let options = normal_options(WindowBounds::centered(size(px(1280.), px(806.)), cx));
     cx.open_window(options, move |window, cx| {
         let player: Entity<Player> = cx.new(|cx| Player::new(engine, &data, initial, window, cx));
+        player.update(cx, |player, _| {
+            player.tray = tray::Tray::new(
+                "BiliMusic",
+                include_bytes!("../packaging/linux/hicolor/64x64/apps/BiliMusic.png"),
+                player.snapshot.ui_language == UiLanguage::En,
+            );
+        });
         cx.set_global(ActivePlayer(player.downgrade()));
         mini::attach_window(&player, window, cx);
         cx.new(|cx| Root::new(player, window, cx))
@@ -1489,7 +1521,10 @@ fn main() {
     let app = Application::new().with_assets(assets::Assets);
     app.on_reopen(move |cx| {
         if let Some(window) = cx.windows().first().copied() {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
+            let _ = window.update(cx, |_, window, cx| {
+                let player = cx.global::<ActivePlayer>().0.clone();
+                let _ = player.update(cx, |player, cx| player.show_window(window, cx));
+            });
         } else if let Err(error) = open_window(reopen_engine.clone(), reopen_data.clone(), None, cx)
         {
             eprintln!("{error}");

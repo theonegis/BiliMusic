@@ -2350,6 +2350,27 @@ impl Player {
                     .panel()
                     .p(CARD_GUTTER)
                     .gap(px(10.))
+                    .child(heading(tr(language, "点击关闭按钮时", "When closing the window")))
+                    .child(row().child(choice_group("close-options", color, cx).children(
+                        [
+                            ("close-to-tray", tr(language, "最小化到系统托盘", "Minimize to system tray"), true),
+                            ("close-to-quit", tr(language, "退出应用", "Quit app"), false),
+                        ].map(|(id, name, to_tray)| {
+                            choice(id, name, self.window_settings.close_to_tray == to_tray, color)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.change_close_behavior(to_tray, cx)
+                                }))
+                        }),
+                    )))
+                    .when(self.window_settings.close_to_tray, |panel| {
+                        panel.child(muted(tr(language, "可从托盘菜单退出。系统托盘不可用时，窗口会最小化。", "Quit from the tray menu. If there is no system tray, the window minimizes instead."), color))
+                    }),
+            )
+            .child(
+                color
+                    .panel()
+                    .p(CARD_GUTTER)
+                    .gap(px(10.))
                     .child(heading(tr(language, "播放", "Playback")))
                     .child(
                         row().child(choice_group("playback-mode-options", color, cx)

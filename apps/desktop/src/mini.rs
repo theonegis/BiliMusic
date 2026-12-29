@@ -140,20 +140,10 @@ impl Player {
 
 pub(super) fn attach_window(player: &Entity<Player>, window: &mut Window, cx: &mut App) {
     player.update(cx, |player, cx| player.bind_window(window, cx));
-    let handle = player.downgrade();
-    window.on_window_should_close(cx, move |window, cx| {
-        handle
-            .update(cx, |player, cx| {
-                if player.mini.active() {
-                    player.switch_mini(window, cx);
-                    false
-                } else {
-                    player.flush(true);
-                    true
-                }
-            })
-            .unwrap_or(true)
-    });
+    // X11 holds its client borrow while dispatching WM_DELETE_WINDOW.
+    // Run the actual close on the player's next tick, outside that callback.
+    let tx = player.read(cx).tx.clone();
+    window.on_window_should_close(cx, move |_, _| tx.send(Reply::CloseWindow).is_err());
 }
 
 fn compact_options(saved: Option<Placement>, cx: &App) -> WindowOptions {

@@ -258,11 +258,8 @@ fn caption_button(
             button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         })
         .when(!native_buttons, |button| {
-            button.on_click(cx.listener(move |player, _, window, _| match action {
-                Control::Close => {
-                    player.flush(true);
-                    window.remove_window();
-                }
+            button.on_click(cx.listener(move |player, _, window, cx| match action {
+                Control::Close => player.close_window(window, cx),
                 Control::Minimize => window.minimize_window(),
                 Control::Zoom if window.is_fullscreen() => window.toggle_fullscreen(),
                 Control::Zoom => window.zoom_window(),

@@ -36,6 +36,7 @@ pub(crate) fn message(language: UiLanguage, message: &str) -> &str {
         return bilimusic_core::localize_message(message, language);
     }
     match message {
+        "无法保存窗口关闭设置。" => "Could not save the window close preference.",
         "无法读取播放器数据。" => "Could not read player data.",
         "播放器未返回当前操作的数据。" => {
             "The player returned no data for this operation."

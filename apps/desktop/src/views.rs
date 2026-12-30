@@ -2445,13 +2445,14 @@ impl Player {
                     .child(muted(accent_name(selected), color)),
             )
             .child(
-                choice_group("theme-accents", color, cx).children(
+                row().flex_wrap().gap(px(6.)).children(
                     ThemeAccent::ALL
                         .into_iter()
                         .enumerate()
                         .map(|(index, accent)| {
                             let name = accent_name(accent);
                             Button::new(("theme-accent", index))
+                                .ghost()
                                 .compact()
                                 .rounded(px(8.))
                                 .w(px(60.))
@@ -2461,7 +2462,6 @@ impl Player {
                                 .child(
                                     column()
                                         .items_center()
-                                        .text_color(if accent == selected { color.teal } else { color.ink })
                                         .gap(px(4.))
                                         .child(
                                             div()

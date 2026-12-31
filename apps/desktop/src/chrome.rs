@@ -3,6 +3,8 @@ use gpui::{Background, IntoElement, MouseButton, WindowControlArea, div, rgb};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, tooltip::Tooltip};
 
 const TITLE_BAR_HEIGHT: f32 = 36.;
+const WINDOWS_CONTROL_WIDTH: f32 = TITLE_BAR_HEIGHT;
+const WINDOWS_CONTROL_ICON_SIZE: f32 = (12. * TITLE_BAR_HEIGHT / 40.).round();
 
 pub(super) const WINDOW_BACKGROUND: gpui::WindowBackgroundAppearance = if cfg!(target_os = "linux")
 {
@@ -156,13 +158,19 @@ pub(super) fn title_bar(
         .h(px(TITLE_BAR_HEIGHT))
         .rounded_t(window_radius(window))
         .flex_shrink_0()
-        .when(windows && !window.is_maximized(), |bar| bar.py(px(3.)))
         .items_center()
         .bg(background)
-        .border_b_1()
-        .border_color(cx.theme().title_bar_border);
+        .relative();
+    // Paint last to keep full-height Windows hover fills above the bottom rule.
+    let divider = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(1.))
+        .bg(cx.theme().title_bar_border);
     if mac {
-        return bar.pl(px(80.)).child(drag_area);
+        return bar.pl(px(80.)).child(drag_area).child(divider);
     }
 
     let buttons = div()
@@ -184,7 +192,17 @@ pub(super) fn title_bar(
                 }),
         );
 
-    bar.child(drag_area).child(buttons)
+    // Keep the resize strip in the drag area only. Buttons stay full height.
+    let drag_slot = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .when(windows && !window.is_maximized() && !window.is_fullscreen(), |slot| {
+            slot.py(px(3.))
+        })
+        .child(drag_area);
+    bar.child(drag_slot).child(buttons).child(divider)
 }
 
 fn caption_button(
@@ -210,7 +228,7 @@ fn caption_button(
         let close_hover = matches!(action, Control::Close);
         let hover = cx.theme().secondary;
         button
-            .w(px(46.))
+            .w(px(WINDOWS_CONTROL_WIDTH))
             .h_full()
             .when(native_buttons, |button| {
                 button.window_control_area(action.area())
@@ -222,7 +240,7 @@ fn caption_button(
                     style.bg(hover)
                 }
             })
-            .child(Icon::new(action.icon(expanded)).with_size(px(13.)))
+            .child(Icon::new(action.icon(expanded)).with_size(px(WINDOWS_CONTROL_ICON_SIZE)))
     } else {
         // Linux/GTK Adwaita-style headerbar buttons: 28px circles with a subtle
         // persistent fill, Colloid symbolic glyphs, and a red close hover.
@@ -388,4 +406,11 @@ mod macos {
             }
         }
     }
+}
+
+#[test]
+fn windows_controls_are_square() {
+    assert_eq!(TITLE_BAR_HEIGHT, 36.);
+    assert_eq!(WINDOWS_CONTROL_WIDTH, TITLE_BAR_HEIGHT);
+    assert_eq!(WINDOWS_CONTROL_ICON_SIZE, 11.);
 }
